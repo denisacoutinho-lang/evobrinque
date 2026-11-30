@@ -164,11 +164,11 @@ function initializeSupabaseClient() {
 }
 let adminSessionGeneration = 0;
 let remoteProducts=[],remoteStatus='loading',remoteRequest=0;
-async function loadRemoteProducts() {
+async function loadRemoteProducts({background = false} = {}) {
   const request = ++remoteRequest;
   const isGuest = Boolean(inviteTokenFromURL);
 
-  remoteProducts = [];
+  if (!background) remoteProducts = [];
 
   if (isGuest) {
     if (
@@ -186,8 +186,7 @@ async function loadRemoteProducts() {
     return;
   }
 
-  remoteStatus = 'loading';
-  updateRemotePanel();
+  if (!background) { remoteStatus = 'loading'; updateRemotePanel(); }
 
   try {
     let rows;
@@ -205,7 +204,8 @@ async function loadRemoteProducts() {
           body: JSON.stringify({
             p_token: inviteTokenFromURL
           }),
-          cache: 'no-store'
+          cache: 'no-store',
+          signal: AbortSignal.timeout(10000)
         }
       );
 
@@ -275,6 +275,7 @@ async function loadRemoteProducts() {
   }
 
   updateRemotePanel();
+  if (isGuest && ['cart','online-checkout'].includes(page)) render();
 }
 
 function remotePanelHTML(){
@@ -666,7 +667,7 @@ async function loadOnlineStoreStatus({background = false} = {}) {
       (['home','products','preview','cart','online-checkout'].includes(page)) &&
       (!background || previousStatus !== onlineStoreStatus || previousOpen !== onlineStoreOpen)
     ) {
-      if (background && isGuest) onlineOrderNotice = '';
+      if (background && isGuest && !onlineOrderReceipt && !onlinePending) onlineOrderNotice = '';
       render();
     }
   }
@@ -1087,7 +1088,7 @@ function onlineCartUnits() {
 }
 
   function addOnlineCart(productId) {
-   if (onlineOrderBusy) return false;
+   if (onlineOrderBusy || onlinePending || remoteStatus !== 'ready') return false;
   if (onlineStoreStatus !== 'ready' || onlineStoreOpen !== true) {
     onlineCartNotice = 'A lojinha online está fechada ou indisponível.';
     return false;
@@ -1112,11 +1113,12 @@ function onlineCartUnits() {
     return false;
   }
 
-  if (current >= Number(product.stock)) {
+  if (current >= Math.min(100, Number(product.stock))) {
     onlineCartNotice = 'Quantidade máxima disponível atingida.';
     return false;
   }
 
+  onlineOrderNotice = '';
   onlineCart[id] = current + 1;
   onlineCartNotice = 'Produto adicionado ao carrinho!';
   saveOnlineCart();
@@ -1124,7 +1126,7 @@ function onlineCartUnits() {
 }
 
 function removeOnlineCart(productId) {
-   if (onlineOrderBusy) return false;
+   if (onlineOrderBusy || onlinePending) return false;
   const id = String(productId);
   const current = Number(onlineCart[id] || 0);
 
@@ -1132,6 +1134,7 @@ function removeOnlineCart(productId) {
     return false;
   }
 
+  onlineOrderNotice = '';
   if (current === 1) {
     delete onlineCart[id];
   } else {
@@ -1209,6 +1212,28 @@ const ONLINE_ORDER_ENABLED = false;
 let onlineOrderBusy = false;
 let onlineOrderNotice = '';
 let onlineOrderReceipt = null;
+const ONLINE_PENDING_KEY = ONLINE_CART_KEY + '_pending';
+let onlinePending = null;
+try { onlinePending = JSON.parse(localStorage.getItem(ONLINE_PENDING_KEY) || 'null'); } catch(e) {}
+function onlineStockIssues() {
+  if (remoteStatus !== 'ready') return ['Não foi possível confirmar o estoque. Aguarde a atualização.'];
+  const issues = [];
+  for (const [id, qty] of Object.entries(onlineCart)) {
+    const p = remoteProducts.find(p => String(p.id) === id);
+    if (!p) issues.push('Um produto do carrinho não está mais disponível. Retire-o para continuar.');
+    else if (!Number.isInteger(qty) || qty < 1 || qty > Math.min(100, Number(p.stock)))
+      issues.push(p.name + ': você escolheu ' + qty + ' unidades, mas temos apenas ' + Math.min(100, Number(p.stock)) + ' disponíveis.');
+  }
+  if (Object.keys(onlineCart).length > 30) issues.push('Escolha até 30 produtos diferentes.');
+  return issues;
+}
+function onlineCanCheckout() {
+  return Boolean(inviteTokenFromURL && familyGuestEntered && inviteValidationStatus === 'valid' && !onlineOrderBusy && (onlinePending || (onlineStoreStatus === 'ready' && onlineStoreOpen === true && onlineCartUnits() > 0 && !onlineStockIssues().length)));
+}
+function onlineWarnings() {
+  return onlineStockIssues().map(m => '<div class="inline-warn" role="status">'+escapeHTML(m)+'</div>').join('');
+}
+
 async function validateOnlineCheckout() {
   if (onlineOrderBusy || !inviteTokenFromURL || !familyGuestEntered ||
       inviteValidationStatus !== 'valid' || !invitedStore) return;
@@ -1220,6 +1245,7 @@ async function validateOnlineCheckout() {
   onlineOrderNotice = 'Verificando seu pedido...';
   render();
   try {
+    if (!onlinePending) {
     await loadOnlineStoreStatus();
     if (!current()) return;
     if (onlineStoreStatus !== 'ready' || onlineStoreOpen !== true)
@@ -1241,34 +1267,30 @@ async function validateOnlineCheckout() {
       onlineOrderNotice = 'Pedido verificado! O envio online ainda está desativado.';
       return;
     }
-    // O identificador e o conteudo ficam congelados ate confirmacao.
-    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(inviteTokenFromURL));
-    if (!current()) return;
-    const key = 'evobrinque_pending_' + Array.from(new Uint8Array(digest), b=>b.toString(16).padStart(2,'0')).join('');
-    const payload = JSON.stringify({buyer,items});
-    let pending = JSON.parse(localStorage.getItem(key) || 'null');
-    if (pending && pending.payload !== payload)
-      throw new Error('Existe um pedido anterior sem confirmação. Peça ajuda ao responsável antes de continuar.');
-    if (!pending) {
-      pending = {id:crypto.randomUUID(),payload};
-      localStorage.setItem(key,JSON.stringify(pending));
+    onlinePending = {id:crypto.randomUUID(), buyer, items};
+    try { localStorage.setItem(ONLINE_PENDING_KEY, JSON.stringify(onlinePending)); }
+    catch(e) { onlinePending = null; throw new Error('Não foi possível guardar o pedido com segurança.'); }
     }
+    if (!ONLINE_ORDER_ENABLED) { onlineOrderNotice = 'Envio online ainda desativado.'; return; }
+    const pending = onlinePending;
+    if (!pending || pending.buyer !== buyer) throw new Error('Use o apelido original para recuperar o pedido.');
     const response = await fetch(SUPABASE_URL+'/rest/v1/rpc/create_invited_play_order', {
       method:'POST',headers:{apikey:SUPABASE_PUBLISHABLE_KEY,'Content-Type':'application/json'},
-      body:JSON.stringify({p_token:inviteTokenFromURL,p_customer_name:buyer,p_items:items,p_request_id:pending.id}),cache:'no-store'
+      body:JSON.stringify({p_token:inviteTokenFromURL,p_customer_name:pending.buyer,p_items:pending.items,p_request_id:pending.id}),cache:'no-store',signal:AbortSignal.timeout(15000)
     });
-    if (!response.ok) throw new Error('Não foi possível confirmar o pedido. Não faça um novo pedido antes de conferir com o responsável.');
+    if (!response.ok) throw new Error('Pedido sem confirmação. Tente recuperar o mesmo pedido; não crie outro.');
     const receipt = await response.json();
     if (!Number.isSafeInteger(receipt) || receipt<1) throw new Error('Confirmação indisponível. Peça ajuda ao responsável.');
     if (!current()) return;
     onlineCart = {};
     if (!saveOnlineCart()) throw new Error('Pedido recebido, mas não foi possível limpar o carrinho. Peça ajuda ao responsável.');
-    localStorage.removeItem(key);
+    localStorage.removeItem(ONLINE_PENDING_KEY);
+    onlinePending = null;
     onlineOrderReceipt = receipt;
     onlineOrderNotice = 'Pedido confirmado! Número '+receipt+'.';
     await loadRemoteProducts();
   } catch (error) {
-    if (current()) onlineOrderNotice = error instanceof TypeError ? 'Conexão indisponível. Confira com o responsável antes de repetir o pedido.' : (error.message || 'Não foi possível verificar o pedido.');
+    if (current()) onlineOrderNotice = (error instanceof TypeError || error.name === 'TimeoutError' || error.name === 'AbortError') ? 'Conexão indisponível. Confira com o responsável antes de repetir o pedido.' : (error.message || 'Não foi possível verificar o pedido.');
   } finally {
     onlineOrderBusy = false;
     if (current() && page === 'online-checkout') render();
@@ -1276,9 +1298,7 @@ async function validateOnlineCheckout() {
 }
 
 function onlineCartView() {
-  const selected = remoteProducts.filter(
-    p => Number(onlineCart[String(p.id)] || 0) > 0
-  );
+  const selected = Object.keys(onlineCart).map(id => remoteProducts.find(p=>String(p.id)===id) || {id:Number(id),name:'Produto indisponível',price:0,stock:0});
 
   const total = selected.reduce(
     (sum, p) =>
@@ -1288,7 +1308,7 @@ function onlineCartView() {
 
   return header('Meu carrinho') +
     '<section class="card">' +
-    '<h2>🛒 ' + onlineCartUnits() + ' item(ns)</h2>' +
+    '<h2>🛒 ' + onlineCartUnits() + ' item(ns)</h2>' + onlineWarnings() + (onlinePending ? '<p class="inline-warn">Pedido anterior sem confirmação. Recupere o mesmo pedido.</p>' : '') +
    (onlineCartNotice
   ? '<div class="' + (['Produto adicionado ao carrinho!','Carrinho atualizado.'].includes(onlineCartNotice) ? 'inline-ok' : 'inline-warn') + '" role="status" aria-live="polite">' + (['Produto adicionado ao carrinho!','Carrinho atualizado.'].includes(onlineCartNotice) ? '✓ ' : '⚠️ ') +
     escapeHTML(onlineCartNotice) + '</div>'
@@ -1301,12 +1321,12 @@ function onlineCartView() {
             '<small>' + money(p.price) + ' cada</small>' +
             '<small>Subtotal: ' + money(Number(p.price) * qty) + '</small></div>' +
             '<div class="online-cart-controls"><div class="cart-qty">' +
-            '<button class="button secondary" aria-label="Retirar uma unidade" onclick="removeOnlineCart(' +
+            '<button class="button secondary" '+(onlineOrderBusy || onlinePending ? 'disabled ' : '')+'aria-label="Retirar uma unidade" onclick="removeOnlineCart(' +
               Number(p.id) + ');render()">−</button>' +
             '<strong>' + qty + '</strong>' +
             
 '<button class="button secondary" ' +
-  (onlineStoreStatus !== 'ready' || onlineStoreOpen !== true || qty >= Number(p.stock) ? 'disabled ' : '') +
+  (onlineOrderBusy || onlinePending || remoteStatus !== 'ready' || onlineStoreStatus !== 'ready' || onlineStoreOpen !== true || qty >= Math.min(100, Number(p.stock)) ? 'disabled ' : '') +
   'aria-label="Adicionar uma unidade" onclick="addOnlineCart(' + Number(p.id) + ');render()">+</button>' +
             '</div>' + (qty >= Number(p.stock) ? '<small class="limit-note">Limite disponível: ' + Number(p.stock) + ' un.</small>' : '') + '</div></div>';
         }).join('') +
@@ -1316,11 +1336,11 @@ function onlineCartView() {
         '<p class="muted">Pedido fictício, sem pagamento real.</p>' +
         
 '<button class="button" ' +
-(!inviteTokenFromURL || onlineStoreStatus !== 'ready' || onlineStoreOpen !== true ? 'disabled ' : '') +
+(!onlineCanCheckout() ? 'disabled ' : '') +
 'onclick="go(\'online-checkout\')">' +
-(onlineStoreStatus !== 'ready' || onlineStoreOpen !== true
+(onlinePending ? 'Recuperar pedido anterior' : onlineStoreStatus !== 'ready' || onlineStoreOpen !== true
   ? '🔒 Lojinha fechada — pedidos indisponíveis'
-  : 'Continuar para o pedido →') +
+  : onlineStockIssues().length ? 'Ajuste o carrinho para continuar' : 'Continuar para o pedido →') +
 '</button>'
 
 
@@ -1397,12 +1417,13 @@ const root=document.getElementById('view');
 const header=name=>`<div class="top"><button class="back" onclick="go('${inviteTokenFromURL ? 'preview' : 'home'}')" aria-label="Voltar">←</button><h1>${name}</h1></div>`;
 function go(p){
    if (onlineOrderBusy) return;
-   if (p === "online-checkout") { onlineOrderNotice = ""; onlineOrderReceipt = null; }
+   if (p === 'online-checkout' && !onlineCanCheckout()) return;
+  if (p === "online-checkout") { onlineOrderNotice = ""; onlineOrderReceipt = null; }
   if (inviteTokenFromURL && (!familyGuestEntered || !['preview','cart','online-checkout'].includes(p))) return;
   page=p;
   render();
   window.scrollTo(0,0);
-  if(p==='preview'||p==='products')loadRemoteProducts();
+  if(p==='preview'||p==='products'||(inviteTokenFromURL && ['cart','online-checkout'].includes(p)))loadRemoteProducts();
   if(p==='preview'||p==='products')loadOnlineStoreStatus();
 }
 function changeTab(t){tab=t;render()}
@@ -1525,8 +1546,9 @@ if(page==='online-checkout'){
     '<div class="field"><label for="online-buyer-name">Seu apelido</label>'+
     '<input id="online-buyer-name" readonly value="'+escapeHTML(familyGuestName)+'"></div>'+
     '<div class="cart-total"><span>Total de brincadeira</span><span>'+money(total)+'</span></div>'+
-    '<p class="note" id="online-checkout-message" role="status" aria-live="polite">'+escapeHTML(onlineStoreStatus !== 'ready' || onlineStoreOpen !== true ? 'A lojinha está fechada ou indisponível.' : (onlineOrderNotice || 'Nenhum pedido será enviado nesta etapa.'))+'</p>'+
-   '<button class="button online-checkout-verify" '+(onlineOrderBusy || !inviteTokenFromURL || onlineOrderReceipt || onlineStoreStatus !== 'ready' || onlineStoreOpen !== true ? 'disabled ' : '')+'onclick="validateOnlineCheckout()">'+(onlineStoreStatus !== 'ready' || onlineStoreOpen !== true ? '🔒 Lojinha fechada — pedidos indisponíveis' : onlineOrderBusy?'Aguarde...':'Verificar meu pedido ✓')+'</button>'+
+    onlineWarnings()+
+    '<p class="note" id="online-checkout-message" role="status" aria-live="polite">'+escapeHTML(!onlinePending && (onlineStoreStatus !== 'ready' || onlineStoreOpen !== true) ? 'A lojinha está fechada ou indisponível.' : (onlineOrderNotice || 'Nenhum pedido será enviado nesta etapa.'))+'</p>'+
+   '<button class="button online-checkout-verify" '+(!onlineCanCheckout() || onlineOrderReceipt ? 'disabled ' : '')+'onclick="validateOnlineCheckout()">'+(onlineOrderBusy?'Aguarde...':onlinePending?'Recuperar pedido anterior':onlineStoreStatus !== 'ready' || onlineStoreOpen !== true ? '🔒 Lojinha fechada — pedidos indisponíveis' : onlineStockIssues().length?'Ajuste o carrinho':'Verificar meu pedido ✓')+'</button>'+
     '<button class="button secondary" onclick="go(\'cart\')">← Voltar ao carrinho</button>'+
     '</section>';
 }
@@ -1607,6 +1629,7 @@ function suspendFamilyAccess(status) {
   if (status === 'invalid') {
     onlineCart = {};
     try { localStorage.removeItem(ONLINE_CART_KEY); } catch (e) {}
+    // Preservar identificador de pedido incerto para reconciliacao administrativa.
   }
   closeConfirm();
   render();
@@ -1637,12 +1660,14 @@ async function validateFamilyInvite() {
       return;
     }
     if (result.length !== 1 || !result[0]?.store_id) throw new Error('Resposta inválida.');
+    if (!navigator.onLine) { suspendFamilyAccess('error'); return; }
     const wasValid = inviteValidationStatus === 'valid';
     invitedStore = result[0];
     inviteValidationStatus = 'valid';
     if (!wasValid) render();
     if (familyGuestEntered && !onlineOrderBusy) {
       await loadOnlineStoreStatus({background: true});
+      if (familyGuestEntered && inviteValidationStatus === 'valid' && !onlineOrderBusy) await loadRemoteProducts({background:true});
     }
   } catch (error) {
     suspendFamilyAccess('error');
@@ -1661,6 +1686,8 @@ if (inviteTokenFromURL) {
     if (document.visibilityState === 'visible') validateFamilyInvite();
   });
   window.addEventListener('focus', validateFamilyInvite);
+  window.addEventListener('offline', () => suspendFamilyAccess('error'));
+  window.addEventListener('online', validateFamilyInvite);
 } else {
   restoreAdminSession();
 }
