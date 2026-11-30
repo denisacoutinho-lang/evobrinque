@@ -93,6 +93,7 @@
 .online-cart-controls .cart-qty button{width:44px;min-width:44px;height:44px;padding:0;margin:0}
 .online-cart-controls .limit-note{display:block;color:#865000;font-size:11px;margin-top:6px}
 .inline-ok{background:#e2f8eb;color:#087945;border-radius:12px;padding:10px;margin:10px 0;font-size:13px;font-weight:750}
+.button.online-checkout-verify:disabled{background:#dbe2ec;color:#657592;cursor:not-allowed}
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2"></script>
 </head><body><main class="app"><div class="brand">🛒 Evo<span>brinque</span></div><div class="tag">BRINCAR · APRENDER · CRESCER</div><div id="view"></div><div class="foot">Protótipo local · Pedidos de brincadeira · Sem compras reais</div></main>
@@ -1525,7 +1526,7 @@ if(page==='online-checkout'){
     '<input id="online-buyer-name" readonly value="'+escapeHTML(familyGuestName)+'"></div>'+
     '<div class="cart-total"><span>Total de brincadeira</span><span>'+money(total)+'</span></div>'+
     '<p class="note" id="online-checkout-message" role="status" aria-live="polite">'+escapeHTML(onlineStoreStatus !== 'ready' || onlineStoreOpen !== true ? 'A lojinha está fechada ou indisponível.' : (onlineOrderNotice || 'Nenhum pedido será enviado nesta etapa.'))+'</p>'+
-   '<button class="button" '+(onlineOrderBusy || !inviteTokenFromURL || onlineOrderReceipt || onlineStoreStatus !== 'ready' || onlineStoreOpen !== true ? 'disabled ' : '')+'onclick="validateOnlineCheckout()">'+(onlineOrderBusy?'Aguarde...':'Verificar meu pedido ✓')+'</button>'+
+   '<button class="button online-checkout-verify" '+(onlineOrderBusy || !inviteTokenFromURL || onlineOrderReceipt || onlineStoreStatus !== 'ready' || onlineStoreOpen !== true ? 'disabled ' : '')+'onclick="validateOnlineCheckout()">'+(onlineStoreStatus !== 'ready' || onlineStoreOpen !== true ? '🔒 Lojinha fechada — pedidos indisponíveis' : onlineOrderBusy?'Aguarde...':'Verificar meu pedido ✓')+'</button>'+
     '<button class="button secondary" onclick="go(\'cart\')">← Voltar ao carrinho</button>'+
     '</section>';
 }
