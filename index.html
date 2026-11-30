@@ -285,11 +285,15 @@ function remotePanelHTML(){
  if(remoteStatus==='loading')return '<div class="card remote-panel"><p class="muted">🔄 Buscando produtos da lojinha compartilhada...</p></div>';
  if(remoteStatus==='error')return '<div class="card remote-panel"><p class="muted">Não foi possível consultar os produtos online. Confira a conexão com a internet.</p><button class="button secondary" onclick="loadRemoteProducts()">Tentar novamente</button></div>';
  if(!remoteProducts.length)return '<div class="card remote-panel"><p class="muted">Ainda não há produtos ativos no banco online.</p></div>';
- return '<p class="remote-caption">🛒 Produtos online · '+onlineCartUnits()+' item(ns) no carrinho</p>'+remoteProducts.map(p=>`<article class="shop-card remote-shop-card"><div class="shop-emoji">📦</div><b>${escapeHTML(p.name)}</b><strong>${money(p.price)}</strong><small class="muted">${p.stock>0?'Disponível: '+p.stock+' un.':'Esgotado'}</small>
-<button class="button" ${onlineStoreStatus !== 'ready' || onlineStoreOpen !== true || p.stock <= 0 ? 'disabled' : ''} onclick="if(addOnlineCart(${p.id})){updateRemotePanel();render()}">
-
-${p.stock <= 0 ? 'Esgotado' : onlineStoreStatus !== 'ready' || onlineStoreOpen !== true ? '🔒 Lojinha fechada' : '🛒 Adicionar ao carrinho'}
-</button></article>`).join('');
+ return '<p class="remote-caption">🛒 Produtos online · '+onlineCartUnits()+' item(ns) no carrinho</p>'+remoteProducts.map(p=>{
+   const id=Number(p.id), qty=Number(onlineCart[String(id)]||0);
+   const limit=Math.min(100,Number(p.stock));
+   const locked=onlineOrderBusy || Boolean(onlinePending);
+   const closed=onlineStoreStatus !== 'ready' || onlineStoreOpen !== true;
+   const noAdd=locked || closed || qty>=limit;
+   return `<article class="shop-card remote-shop-card"><div class="shop-emoji">📦</div><b>${escapeHTML(p.name)}</b><strong>${money(p.price)}</strong><small class="muted">${p.stock>0?'Disponível: '+p.stock+' un.':'Esgotado'}</small>
+   ${qty>0?`<div class="shop-qty"><button aria-label="Retirar uma unidade" ${locked?'disabled':''} onclick="removeOnlineCart(${id});render()">−</button><strong>${qty}</strong><button aria-label="Adicionar uma unidade" ${noAdd?'disabled':''} onclick="addOnlineCart(${id});render()">+</button></div><div class="shop-qty-caption">${qty===1?'1 unidade no carrinho':qty+' unidades no carrinho'}${qty>limit?' · Estoque insuficiente':qty===limit?' · Limite atingido':''}${closed?' · Lojinha fechada':''}</div>`:`<button class="button" ${noAdd?'disabled':''} onclick="addOnlineCart(${id});render()">${locked?'Pedido pendente':p.stock<=0?'Esgotado':closed?'🔒 Lojinha fechada':'＋ Adicionar'}</button>`}</article>`;
+ }).join('');
 }
 function updateRemotePanel(){const panel=document.getElementById('remote-products');if(panel)panel.innerHTML=remotePanelHTML();if(page==='products'&&document.getElementById('remote-admin-message'))render();}
 // V1.6: autenticação administrativa; senha nunca é armazenada.
@@ -1222,7 +1226,7 @@ function onlineStockIssues() {
     const p = remoteProducts.find(p => String(p.id) === id);
     if (!p) issues.push('Um produto do carrinho não está mais disponível. Retire-o para continuar.');
     else if (!Number.isInteger(qty) || qty < 1 || qty > Math.min(100, Number(p.stock)))
-      issues.push(p.name + ': você escolheu ' + qty + ' unidades, mas temos apenas ' + Math.min(100, Number(p.stock)) + ' disponíveis.');
+      issues.push(p.name + ': você escolheu ' + qty + (qty===1?' unidade':' unidades') + ', mas temos apenas ' + Math.min(100, Number(p.stock)) + (Math.min(100, Number(p.stock))===1?' unidade disponível.':' unidades disponíveis.'));
   }
   if (Object.keys(onlineCart).length > 30) issues.push('Escolha até 30 produtos diferentes.');
   return issues;
@@ -1278,7 +1282,7 @@ async function validateOnlineCheckout() {
       method:'POST',headers:{apikey:SUPABASE_PUBLISHABLE_KEY,'Content-Type':'application/json'},
       body:JSON.stringify({p_token:inviteTokenFromURL,p_customer_name:pending.buyer,p_items:pending.items,p_request_id:pending.id}),cache:'no-store',signal:AbortSignal.timeout(15000)
     });
-    if (!response.ok) throw new Error('Pedido sem confirmação. Tente recuperar o mesmo pedido; não crie outro.');
+    if (!response.ok) throw new Error('Pedido sem confirmação. Tente recuperar o mesmo pedido; não crie outro. Se persistir, peça ajuda ao responsável.');
     const receipt = await response.json();
     if (!Number.isSafeInteger(receipt) || receipt<1) throw new Error('Confirmação indisponível. Peça ajuda ao responsável.');
     if (!current()) return;
@@ -1309,7 +1313,7 @@ function onlineCartView() {
   return header('Meu carrinho') +
     '<section class="card">' +
     '<h2>🛒 ' + onlineCartUnits() + ' item(ns)</h2>' + onlineWarnings() + (onlinePending ? '<p class="inline-warn">Pedido anterior sem confirmação. Recupere o mesmo pedido.</p>' : '') +
-   (onlineCartNotice
+   (onlineCartNotice && (!['Produto adicionado ao carrinho!','Carrinho atualizado.'].includes(onlineCartNotice) || !onlineStockIssues().length)
   ? '<div class="' + (['Produto adicionado ao carrinho!','Carrinho atualizado.'].includes(onlineCartNotice) ? 'inline-ok' : 'inline-warn') + '" role="status" aria-live="polite">' + (['Produto adicionado ao carrinho!','Carrinho atualizado.'].includes(onlineCartNotice) ? '✓ ' : '⚠️ ') +
     escapeHTML(onlineCartNotice) + '</div>'
   : '') +
@@ -1344,7 +1348,7 @@ function onlineCartView() {
 '</button>'
 
 
-      : '<p class="muted">O carrinho está vazio.</p>') +
+      : '<p class="muted">O carrinho está vazio.</p>' + (onlinePending ? '<button class="button" '+(!onlineCanCheckout()?'disabled ':'')+'onclick="go(\'online-checkout\')">Recuperar pedido anterior</button>' : '')) +
     '<button class="button secondary" onclick="go(\'preview\')">' +
 '← Voltar à vitrine</button>' + 
     '</section>';
@@ -1545,9 +1549,9 @@ if(page==='online-checkout'){
     '<p class="muted">Confira seu apelido para identificar o pedido de brincadeira.</p>'+
     '<div class="field"><label for="online-buyer-name">Seu apelido</label>'+
     '<input id="online-buyer-name" readonly value="'+escapeHTML(familyGuestName)+'"></div>'+
-    '<div class="cart-total"><span>Total de brincadeira</span><span>'+money(total)+'</span></div>'+
+    (onlinePending || onlineOrderReceipt ? '<p class="note">O valor definitivo deverá ser confirmado pelo registro do pedido.</p>' : '<div class="cart-total"><span>Total de brincadeira</span><span>'+money(total)+'</span></div>')+
     onlineWarnings()+
-    '<p class="note" id="online-checkout-message" role="status" aria-live="polite">'+escapeHTML(!onlinePending && (onlineStoreStatus !== 'ready' || onlineStoreOpen !== true) ? 'A lojinha está fechada ou indisponível.' : (onlineOrderNotice || 'Nenhum pedido será enviado nesta etapa.'))+'</p>'+
+    '<p class="note" id="online-checkout-message" role="status" aria-live="polite">'+escapeHTML(!onlinePending && (onlineStoreStatus !== 'ready' || onlineStoreOpen !== true) ? 'A lojinha está fechada ou indisponível.' : (onlineOrderNotice || (onlinePending ? 'Pedido anterior sem confirmação. Use o mesmo apelido para recuperar.' : 'Nenhum pedido será enviado nesta etapa.')))+'</p>'+
    '<button class="button online-checkout-verify" '+(!onlineCanCheckout() || onlineOrderReceipt ? 'disabled ' : '')+'onclick="validateOnlineCheckout()">'+(onlineOrderBusy?'Aguarde...':onlinePending?'Recuperar pedido anterior':onlineStoreStatus !== 'ready' || onlineStoreOpen !== true ? '🔒 Lojinha fechada — pedidos indisponíveis' : onlineStockIssues().length?'Ajuste o carrinho':'Verificar meu pedido ✓')+'</button>'+
     '<button class="button secondary" onclick="go(\'cart\')">← Voltar ao carrinho</button>'+
     '</section>';
