@@ -87,6 +87,12 @@
 .shopping-theme .cart-floating{background:var(--shop-accent)}
 .shopping-theme .hero{border-top:4px solid var(--shop-accent)}
 .shopping-theme .button:disabled{background:#dbe2ec;color:#657592}
+/* 691.2.20 — controles compactos do carrinho online */
+.online-cart-controls{flex:0 0 auto;max-width:48%;text-align:center}
+.online-cart-controls .cart-qty{flex-wrap:nowrap;justify-content:center;margin:0;gap:6px}
+.online-cart-controls .cart-qty button{width:44px;min-width:44px;height:44px;padding:0;margin:0}
+.online-cart-controls .limit-note{display:block;color:#865000;font-size:11px;margin-top:6px}
+.inline-ok{background:#e2f8eb;color:#087945;border-radius:12px;padding:10px;margin:10px 0;font-size:13px;font-weight:750}
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2"></script>
 </head><body><main class="app"><div class="brand">🛒 Evo<span>brinque</span></div><div class="tag">BRINCAR · APRENDER · CRESCER</div><div id="view"></div><div class="foot">Protótipo local · Pedidos de brincadeira · Sem compras reais</div></main>
@@ -563,16 +569,18 @@ let onlineStoreStatus = 'loading';
 let onlineStoreBusy = false;
  
 
-async function loadOnlineStoreStatus() {
+let storeStatusRequest = 0;
+async function loadOnlineStoreStatus({background = false} = {}) {
+  const request = ++storeStatusRequest;
   const generation = adminSessionGeneration;
   const isGuest = Boolean(inviteTokenFromURL);
   const guestGeneration = familyInviteGeneration;
 
   const isCurrentSession = () =>
-    (isGuest && guestGeneration === familyInviteGeneration && inviteValidationStatus === 'valid' && familyGuestEntered) || (!isGuest &&
+    request === storeStatusRequest && ((isGuest && guestGeneration === familyInviteGeneration && inviteValidationStatus === 'valid' && familyGuestEntered) || (!isGuest &&
       generation === adminSessionGeneration &&
       Boolean(adminAccessToken)
-    );
+    ));
 
   if (!isCurrentSession()) {
     onlineStoreOpen = null;
@@ -580,7 +588,11 @@ async function loadOnlineStoreStatus() {
     return;
   }
 
-  onlineStoreStatus = 'loading';
+  const previousStatus = onlineStoreStatus;
+  const previousOpen = onlineStoreOpen;
+  if (!background) onlineStoreStatus = 'loading';
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 10000);
 
   try {
     let response;
@@ -597,7 +609,7 @@ async function loadOnlineStoreStatus() {
           body: JSON.stringify({
             p_token: inviteTokenFromURL
           }),
-          cache: 'no-store'
+          cache: 'no-store', signal: controller.signal
         }
       );
     } else {
@@ -613,7 +625,7 @@ async function loadOnlineStoreStatus() {
           body: JSON.stringify({
             p_store_id: ACTIVE_STORE_ID
           }),
-          cache: 'no-store'
+          cache: 'no-store', signal: controller.signal
         }
       );
     }
@@ -647,10 +659,13 @@ async function loadOnlineStoreStatus() {
       onlineStoreStatus = 'error';
     }
   } finally {
+    clearTimeout(timeout);
     if (
       isCurrentSession() &&
-      (page === 'home' || page === 'products' || page === 'preview')
+      (['home','products','preview','cart','online-checkout'].includes(page)) &&
+      (!background || previousStatus !== onlineStoreStatus || previousOpen !== onlineStoreOpen)
     ) {
+      if (background && isGuest) onlineOrderNotice = '';
       render();
     }
   }
@@ -1274,7 +1289,7 @@ function onlineCartView() {
     '<section class="card">' +
     '<h2>🛒 ' + onlineCartUnits() + ' item(ns)</h2>' +
    (onlineCartNotice
-  ? '<div class="inline-warn" role="status" aria-live="polite">⚠️ ' +
+  ? '<div class="' + (['Produto adicionado ao carrinho!','Carrinho atualizado.'].includes(onlineCartNotice) ? 'inline-ok' : 'inline-warn') + '" role="status" aria-live="polite">' + (['Produto adicionado ao carrinho!','Carrinho atualizado.'].includes(onlineCartNotice) ? '✓ ' : '⚠️ ') +
     escapeHTML(onlineCartNotice) + '</div>'
   : '') +
     (selected.length
@@ -1284,16 +1299,15 @@ function onlineCartView() {
             '<div class="grow"><b>' + escapeHTML(p.name) + '</b>' +
             '<small>' + money(p.price) + ' cada</small>' +
             '<small>Subtotal: ' + money(Number(p.price) * qty) + '</small></div>' +
-            '<div class="cart-qty">' +
-            '<button class="button secondary" onclick="removeOnlineCart(' +
+            '<div class="online-cart-controls"><div class="cart-qty">' +
+            '<button class="button secondary" aria-label="Retirar uma unidade" onclick="removeOnlineCart(' +
               Number(p.id) + ');render()">−</button>' +
             '<strong>' + qty + '</strong>' +
             
 '<button class="button secondary" ' +
   (onlineStoreStatus !== 'ready' || onlineStoreOpen !== true || qty >= Number(p.stock) ? 'disabled ' : '') +
-  'onclick="addOnlineCart(' + Number(p.id) + ');render()">+</button>' +
-
-            '</div></div>';
+  'aria-label="Adicionar uma unidade" onclick="addOnlineCart(' + Number(p.id) + ');render()">+</button>' +
+            '</div>' + (qty >= Number(p.stock) ? '<small class="limit-note">Limite disponível: ' + Number(p.stock) + ' un.</small>' : '') + '</div></div>';
         }).join('') +
        
         '<div class="cart-total"><b>Total de brincadeira</b>' +
@@ -1506,12 +1520,12 @@ if(page==='online-checkout'){
   html=header('Confirmar pedido online')+
     '<section class="card">'+
     '<h2>🛒 Quase lá!</h2>'+
-    '<p class="muted">Informe seu apelido para identificar o pedido de brincadeira.</p>'+
+    '<p class="muted">Confira seu apelido para identificar o pedido de brincadeira.</p>'+
     '<div class="field"><label for="online-buyer-name">Seu apelido</label>'+
     '<input id="online-buyer-name" readonly value="'+escapeHTML(familyGuestName)+'"></div>'+
     '<div class="cart-total"><span>Total de brincadeira</span><span>'+money(total)+'</span></div>'+
-    '<p class="note" id="online-checkout-message" role="status" aria-live="polite">'+escapeHTML(onlineOrderNotice || 'Nenhum pedido será enviado nesta etapa.')+'</p>'+
-   '<button class="button" '+(onlineOrderBusy || !inviteTokenFromURL || onlineOrderReceipt ? 'disabled ' : '')+'onclick="validateOnlineCheckout()">'+(onlineOrderBusy?'Aguarde...':'Verificar meu pedido ✓')+'</button>'+
+    '<p class="note" id="online-checkout-message" role="status" aria-live="polite">'+escapeHTML(onlineStoreStatus !== 'ready' || onlineStoreOpen !== true ? 'A lojinha está fechada ou indisponível.' : (onlineOrderNotice || 'Nenhum pedido será enviado nesta etapa.'))+'</p>'+
+   '<button class="button" '+(onlineOrderBusy || !inviteTokenFromURL || onlineOrderReceipt || onlineStoreStatus !== 'ready' || onlineStoreOpen !== true ? 'disabled ' : '')+'onclick="validateOnlineCheckout()">'+(onlineOrderBusy?'Aguarde...':'Verificar meu pedido ✓')+'</button>'+
     '<button class="button secondary" onclick="go(\'cart\')">← Voltar ao carrinho</button>'+
     '</section>';
 }
@@ -1626,6 +1640,9 @@ async function validateFamilyInvite() {
     invitedStore = result[0];
     inviteValidationStatus = 'valid';
     if (!wasValid) render();
+    if (familyGuestEntered && !onlineOrderBusy) {
+      await loadOnlineStoreStatus({background: true});
+    }
   } catch (error) {
     suspendFamilyAccess('error');
   } finally {
