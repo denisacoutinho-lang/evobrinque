@@ -1,4 +1,4 @@
-    <!doctype html>
+<!doctype html>
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -1498,17 +1498,18 @@ function orderDetail(){
  <button class="button secondary" onclick="go('orders')">← Voltar aos pedidos</button></section>`
 }
 function localOrdersHTML(){return `<div class="card"><div class="tabs">${['Novos','Preparando','Entregues'].map(t=>`<button class="tab ${tab===t?'active':''}" onclick="changeTab('${t}')">${t}</button>`).join('')}</div>${orders.filter(o=>o.status===tab).map(o=>`<div class="order-entry"><b>Pedido #${escapeHTML(o.id.slice(-6))}</b><small>${escapeHTML(o.buyer)} · ${o.items.reduce((a,l)=>a+l.qty,0)} unidades · ${money(o.total)}</small><button class="button secondary" onclick="viewOrder('${o.id}')">Ver pedido →</button></div>`).join('')||'<p class="muted">Nenhum pedido nesta etapa.</p>'}</div>`;}
-// 692.2 — consulta administrativa, somente leitura.
+// 692.7.3 — ações administrativas de pedidos online.
 let adminOrders=[], adminOrdersStatus='unauthorized', adminOrdersRequest=0, adminOrdersBusy=false, adminOrdersTab='pending';
+let adminOrderAction=null, adminOrderNotice='';
 const adminOrderLabels={pending:'Novos',preparing:'Preparando',delivered:'Entregues',cancelled:'Cancelados'};
-function resetAdminOrders(){adminOrdersRequest++;adminOrders=[];adminOrdersStatus='unauthorized';adminOrdersBusy=false;adminOrdersTab='pending';}
+function resetAdminOrders(){adminOrdersRequest++;adminOrders=[];adminOrdersStatus='unauthorized';adminOrdersBusy=false;adminOrdersTab='pending';adminOrderAction=null;adminOrderNotice='';}
 function updateAdminOrdersUI(){
   if(page==='orders') {const el=document.getElementById('admin-orders-panel');if(el)el.innerHTML=adminOrdersContent();}
   if(page==='home'){const el=document.getElementById('orders-count');if(el){const n=adminOrdersCount();el.textContent=n;el.hidden=!n;}}
 }
 function adminOrdersCount(){return orders.filter(o=>o.status==='Novos').length+(!inviteTokenFromURL&&adminAccessToken&&adminOrdersStatus==='ready'?adminOrders.filter(o=>o.status==='pending').length:0);}
 async function loadAdminOrders(){
-  if(inviteTokenFromURL||!adminAccessToken||adminOrdersBusy)return;
+  if(inviteTokenFromURL||!adminAccessToken||adminOrdersBusy||adminOrderAction)return;
   const request=++adminOrdersRequest,generation=adminSessionGeneration;
   const current=()=>request===adminOrdersRequest&&generation===adminSessionGeneration&&Boolean(adminAccessToken)&&!inviteTokenFromURL;
   adminOrdersBusy=true;
@@ -1538,18 +1539,67 @@ async function loadAdminOrders(){
   }catch(e){if(current()){adminOrders=[];adminOrdersStatus='error';}}
   finally{if(current()){adminOrdersBusy=false;updateAdminOrdersUI();}}
 }
+function adminOrderButtons(o){
+  const id=Number(o.id);
+  if(!Number.isSafeInteger(id)||id<1||!['pending','preparing'].includes(o.status))return '';
+  const disabled=adminOrdersBusy||adminOrderAction?'disabled':'';
+  const target=o.status==='pending'?'preparing':'delivered';
+  return `<button class="button" ${disabled} onclick="confirmAdminOrderAction(${id},'${target}')">${target==='preparing'?'Iniciar preparação':'Confirmar entrega'}</button><button class="button danger" ${disabled} onclick="confirmAdminOrderAction(${id},'cancelled')">Cancelar pedido</button>`;
+}
+function confirmAdminOrderAction(id,target){
+  if(inviteTokenFromURL||!adminAccessToken||adminOrdersBusy||adminOrderAction||adminOrdersStatus!=='ready')return;
+  const o=adminOrders.find(o=>Number(o.id)===id);
+  if(!o||!adminOrderTransitionAllowed(o.status,target))return;
+  const generation=adminSessionGeneration, expected=o.status;
+  const title=target==='cancelled'?'Cancelar pedido?':target==='preparing'?'Iniciar preparação?':'Confirmar entrega?';
+  askConfirm(target==='cancelled'?'⚠️':'📋',title,`Pedido nº ${id}. ${target==='cancelled'?'Os produtos voltarão ao estoque automaticamente.':'O status do pedido será atualizado.'}`,'Sim, confirmar','Voltar',()=>performAdminOrderAction(id,target,expected,generation));
+}
+function adminOrderTransitionAllowed(from,to){
+  return (from==='pending'&&['preparing','cancelled'].includes(to))||(from==='preparing'&&['delivered','cancelled'].includes(to));
+}
+async function performAdminOrderAction(id,target,expected,generation){
+  if(inviteTokenFromURL||!adminAccessToken||generation!==adminSessionGeneration||adminOrdersBusy||adminOrderAction||adminOrdersStatus!=='ready')return;
+  const o=adminOrders.find(o=>Number(o.id)===id);
+  if(!o||o.status!==expected||!adminOrderTransitionAllowed(expected,target)){adminOrderNotice='O pedido mudou. Confira o status atualizado.';updateAdminOrdersUI();return;}
+  const action={id,target};adminOrderAction=action;adminOrderNotice='Processando pedido nº '+id+'...';updateAdminOrdersUI();
+  const current=()=>generation===adminSessionGeneration&&Boolean(adminAccessToken)&&adminOrderAction===action;
+  let confirmed=false;
+  try{
+    const client=initializeSupabaseClient();
+    const {data:sessionData,error:sessionError}=await client.auth.getSession();
+    if(!current())return;
+    if(sessionError||sessionData.session?.user?.id!==ADMIN_USER_ID)throw new Error('Sessão inválida');
+    const {data,error}=await client.rpc(target==='cancelled'?'cancel_owned_order':'update_owned_order_status',target==='cancelled'?{p_order_id:id}:{p_order_id:id,p_new_status:target}).abortSignal(AbortSignal.timeout(15000));
+    if(!current())return;
+    if(error||data!==true)throw new Error('Operação sem confirmação');
+    confirmed=true;
+  }catch(e){if(current())adminOrderNotice='Operação sem confirmação. Confira o status atualizado antes de tentar novamente.';}
+  finally{
+    if(current()){
+      adminOrderAction=null;
+      if(confirmed)adminOrderNotice='✅ Operação confirmada para o pedido nº '+id+'.';
+      adminOrdersStatus='loading';
+      await loadAdminOrders();
+      if(generation===adminSessionGeneration&&adminAccessToken){
+        if(confirmed&&adminOrdersStatus==='ready')adminOrdersTab=target;
+        updateAdminOrdersUI();
+        await loadRemoteProducts({background:true});
+      }
+    }
+  }
+}
 function selectAdminOrdersTab(t){if(!Object.hasOwn(adminOrderLabels,t))return;adminOrdersTab=t;updateAdminOrdersUI();}
 function adminOrdersHTML(){return '<section class="card" id="admin-orders-panel">'+adminOrdersContent()+'</section>';}
 function adminOrdersContent(){
-  const heading='<h2>☁️ Pedidos online</h2>';
+  const heading='<h2>☁️ Pedidos online</h2>'+(adminAccessToken&&!inviteTokenFromURL&&adminOrderNotice?'<p class="note" role="status">'+escapeHTML(adminOrderNotice)+'</p>':'');
   if(inviteTokenFromURL||!adminAccessToken)return heading+'<p class="muted">Entre como administrador para consultar pedidos online.</p><button class="button secondary" onclick="go(\'products\')">Acessar administração</button>';
-  const refresh='<button class="button secondary" onclick="loadAdminOrders()" '+(adminOrdersBusy?'disabled':'')+'>'+(adminOrdersBusy?'Atualizando...':'🔄 Atualizar pedidos')+'</button>';
+  const refresh='<button class="button secondary" onclick="loadAdminOrders()" '+(adminOrdersBusy||adminOrderAction?'disabled':'')+'>'+(adminOrdersBusy?'Atualizando...':'🔄 Atualizar pedidos')+'</button>';
   if(adminOrdersStatus==='loading'||adminOrdersStatus==='unauthorized')return heading+'<p class="muted">Consultando pedidos online...</p>'+refresh;
   if(adminOrdersStatus==='error')return heading+'<p class="inline-warn" role="alert">Não foi possível consultar os pedidos. Confira a conexão e o acesso administrativo.</p>'+refresh;
   const counts=Object.keys(adminOrderLabels).map(t=>adminOrders.filter(o=>o.status===t).length);
   const tabs=Object.entries(adminOrderLabels).map(([t,label],i)=>`<button class="tab ${adminOrdersTab===t?'active':''}" onclick="selectAdminOrdersTab('${t}')">${label} (${counts[i]})</button>`).join('');
-  const cards=adminOrders.filter(o=>o.status===adminOrdersTab).map(o=>`<article class="order-entry"><h2>Pedido nº ${escapeHTML(o.id)}</h2><small>${escapeHTML(o.customer_name)} · ${escapeHTML(new Date(o.created_at).toLocaleString('pt-BR'))}</small><small>${escapeHTML(o.store_name)} · ${adminOrderLabels[o.status]}</small>${o.order_items.map(i=>`<div class="order-line"><div class="grow"><b>${escapeHTML(i.product_name)}</b><small>${escapeHTML(i.quantity)} × ${money(i.unit_price)}</small></div><b>${money(Number(i.quantity)*Number(i.unit_price))}</b></div>`).join('')}<div class="cart-total"><span>Total de brincadeira</span><span>${money(o.total_amount)}</span></div></article>`).join('');
-  return heading+'<p class="tiny">Consulta online · Alterações de status e cancelamento ainda indisponíveis.</p><div class="tabs" style="flex-wrap:wrap">'+tabs+'</div>'+ (cards||'<p class="muted">Nenhum pedido nesta etapa.</p>')+refresh;
+  const cards=adminOrders.filter(o=>o.status===adminOrdersTab).map(o=>`<article class="order-entry"><h2>Pedido nº ${escapeHTML(o.id)}</h2><small>${escapeHTML(o.customer_name)} · ${escapeHTML(new Date(o.created_at).toLocaleString('pt-BR'))}</small><small>${escapeHTML(o.store_name)} · ${adminOrderLabels[o.status]}</small>${o.order_items.map(i=>`<div class="order-line"><div class="grow"><b>${escapeHTML(i.product_name)}</b><small>${escapeHTML(i.quantity)} × ${money(i.unit_price)}</small></div><b>${money(Number(i.quantity)*Number(i.unit_price))}</b></div>`).join('')}<div class="cart-total"><span>Total de brincadeira</span><span>${money(o.total_amount)}</span></div>${adminOrderButtons(o)}</article>`).join('');
+  return heading+'<p class="tiny">Gestão administrativa online · Sem pagamento real.</p><div class="tabs" style="flex-wrap:wrap">'+tabs+'</div>'+ (cards||'<p class="muted">Nenhum pedido nesta etapa.</p>')+refresh;
 }
 
 let page='home',tab='Novos',opened=true,shopName='Mercadinho da Mimizinha',color='#1684ed',symbol='🧸';
@@ -1557,7 +1607,7 @@ const money=v=>Number(v).toLocaleString('pt-BR',{style:'currency',currency:'BRL'
 const root=document.getElementById('view');
 const header=name=>`<div class="top"><button class="back" onclick="go('${inviteTokenFromURL ? 'preview' : 'home'}')" aria-label="Voltar">←</button><h1>${name}</h1></div>`;
 function go(p){
-   if (onlineOrderBusy || remoteBusy) return;
+   if (onlineOrderBusy || remoteBusy || adminOrderAction) return;
    if (p === 'online-checkout' && !onlineCanCheckout()) return;
   if (p === "online-checkout") { onlineOrderNotice = ""; onlineOrderReceipt = null; }
   if (inviteTokenFromURL && (!familyGuestEntered || !['preview','cart','online-checkout'].includes(p))) return;
@@ -1838,7 +1888,7 @@ if (inviteTokenFromURL) {
   setInterval(loadAdminOrders,30000);
   window.addEventListener('focus',loadAdminOrders);
   window.addEventListener('online',loadAdminOrders);
-  window.addEventListener('offline',()=>{resetAdminOrders();adminOrdersStatus='error';updateAdminOrdersUI();});
+  window.addEventListener('offline',()=>{if(!adminOrderAction){resetAdminOrders();adminOrdersStatus='error';updateAdminOrdersUI();}});
 }
 
 </script></body></html>
