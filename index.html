@@ -94,6 +94,7 @@
 .online-cart-controls .limit-note{display:block;color:#865000;font-size:11px;margin-top:6px}
 .inline-ok{background:#e2f8eb;color:#087945;border-radius:12px;padding:10px;margin:10px 0;font-size:13px;font-weight:750}
 .button.online-checkout-verify:disabled{background:#dbe2ec;color:#657592;cursor:not-allowed}
+.count[hidden]{display:none}
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2"></script>
 </head><body><main class="app"><div class="brand">🛒 Evo<span>brinque</span></div><div class="tag">BRINCAR · APRENDER · CRESCER</div><div id="view"></div><div class="foot">Protótipo local · Pedidos de brincadeira · Sem compras reais</div></main>
@@ -126,6 +127,7 @@ function initializeSupabaseClient() {
     if (event === 'SIGNED_OUT') {
       adminSessionGeneration++;
       adminAccessToken = null;
+      resetAdminOrders();
       adminEmail = '';
 
       onlineStoreOpen = null;
@@ -433,6 +435,7 @@ async function adminLogin(event) {
 
     render();
     loadRemoteProducts();
+    loadAdminOrders();
 
   } catch (e) {
     if (!isCurrentAttempt()) return;
@@ -472,6 +475,7 @@ async function adminLogout() {
 
     adminSessionGeneration++;
     adminAccessToken = null;
+      resetAdminOrders();
     adminEmail = '';
 
     onlineStoreOpen = null;
@@ -555,11 +559,13 @@ async function restoreAdminSession() {
 
     render();
     loadRemoteProducts();
+    loadAdminOrders();
 
   } catch (error) {
     if (!isCurrentAttempt()) return;
 
     adminAccessToken = null;
+      resetAdminOrders();
     adminEmail = '';
     onlineStoreOpen = null;
     onlineStoreStatus = 'unauthorized';
@@ -1434,6 +1440,61 @@ function orderDetail(){
  ${['Novos','Preparando'].includes(o.status)?'<button class="button danger" onclick="cancelOrder()">Cancelar pedido</button>':''}
  <button class="button secondary" onclick="go('orders')">← Voltar aos pedidos</button></section>`
 }
+function localOrdersHTML(){return `<div class="card"><div class="tabs">${['Novos','Preparando','Entregues'].map(t=>`<button class="tab ${tab===t?'active':''}" onclick="changeTab('${t}')">${t}</button>`).join('')}</div>${orders.filter(o=>o.status===tab).map(o=>`<div class="order-entry"><b>Pedido #${escapeHTML(o.id.slice(-6))}</b><small>${escapeHTML(o.buyer)} · ${o.items.reduce((a,l)=>a+l.qty,0)} unidades · ${money(o.total)}</small><button class="button secondary" onclick="viewOrder('${o.id}')">Ver pedido →</button></div>`).join('')||'<p class="muted">Nenhum pedido nesta etapa.</p>'}</div>`;}
+// 692.2 — consulta administrativa, somente leitura.
+let adminOrders=[], adminOrdersStatus='unauthorized', adminOrdersRequest=0, adminOrdersBusy=false, adminOrdersTab='pending';
+const adminOrderLabels={pending:'Novos',preparing:'Preparando',delivered:'Entregues',cancelled:'Cancelados'};
+function resetAdminOrders(){adminOrdersRequest++;adminOrders=[];adminOrdersStatus='unauthorized';adminOrdersBusy=false;adminOrdersTab='pending';}
+function updateAdminOrdersUI(){
+  if(page==='orders') {const el=document.getElementById('admin-orders-panel');if(el)el.innerHTML=adminOrdersContent();}
+  if(page==='home'){const el=document.getElementById('orders-count');if(el){const n=adminOrdersCount();el.textContent=n;el.hidden=!n;}}
+}
+function adminOrdersCount(){return orders.filter(o=>o.status==='Novos').length+(!inviteTokenFromURL&&adminAccessToken&&adminOrdersStatus==='ready'?adminOrders.filter(o=>o.status==='pending').length:0);}
+async function loadAdminOrders(){
+  if(inviteTokenFromURL||!adminAccessToken||adminOrdersBusy)return;
+  const request=++adminOrdersRequest,generation=adminSessionGeneration;
+  const current=()=>request===adminOrdersRequest&&generation===adminSessionGeneration&&Boolean(adminAccessToken)&&!inviteTokenFromURL;
+  adminOrdersBusy=true;
+  if(adminOrdersStatus!=='ready')adminOrdersStatus='loading';
+  updateAdminOrdersUI();
+  try{
+    const client=initializeSupabaseClient();
+    const {data:sessionData,error:sessionError}=await client.auth.getSession();
+    if(!current())return;
+    if(sessionError||sessionData.session?.user?.id!==ADMIN_USER_ID)throw new Error('Sessão inválida');
+    // Confirma propriedade mesmo quando não existem pedidos.
+    const {data:owned,error:ownerError}=await client.rpc('is_store_owner',{p_store_id:ACTIVE_STORE_ID}).abortSignal(AbortSignal.timeout(10000));
+    if(!current())return;
+    if(ownerError||owned!==true)throw new Error('Acesso indisponível');
+    const rows=[];
+    // Paginação para não confundir o limite da API com o total de pedidos.
+    for(let offset=0;;offset+=100){
+      const {data,error}=await client.from('orders').select('id,store_id,store_name,customer_name,created_at,status,total_amount,order_items(id,product_name,quantity,unit_price)').eq('store_id',ACTIVE_STORE_ID).order('id',{ascending:false}).range(offset,offset+99).abortSignal(AbortSignal.timeout(10000));
+      if(!current())return;
+      if(error||!Array.isArray(data))throw new Error('Consulta indisponível');
+      rows.push(...data);
+      if(data.length<100)break;
+    }
+    if(!current())return;
+    if(rows.some(o=>Number(o.store_id)!==ACTIVE_STORE_ID||!Array.isArray(o.order_items)||!o.order_items.length||!Object.hasOwn(adminOrderLabels,o.status)))throw new Error('Resposta inválida');
+    adminOrders=rows;adminOrdersStatus='ready';
+  }catch(e){if(current()){adminOrders=[];adminOrdersStatus='error';}}
+  finally{if(current()){adminOrdersBusy=false;updateAdminOrdersUI();}}
+}
+function selectAdminOrdersTab(t){if(!Object.hasOwn(adminOrderLabels,t))return;adminOrdersTab=t;updateAdminOrdersUI();}
+function adminOrdersHTML(){return '<section class="card" id="admin-orders-panel">'+adminOrdersContent()+'</section>';}
+function adminOrdersContent(){
+  const heading='<h2>☁️ Pedidos online</h2>';
+  if(inviteTokenFromURL||!adminAccessToken)return heading+'<p class="muted">Entre como administrador para consultar pedidos online.</p><button class="button secondary" onclick="go(\'products\')">Acessar administração</button>';
+  const refresh='<button class="button secondary" onclick="loadAdminOrders()" '+(adminOrdersBusy?'disabled':'')+'>'+(adminOrdersBusy?'Atualizando...':'🔄 Atualizar pedidos')+'</button>';
+  if(adminOrdersStatus==='loading'||adminOrdersStatus==='unauthorized')return heading+'<p class="muted">Consultando pedidos online...</p>'+refresh;
+  if(adminOrdersStatus==='error')return heading+'<p class="inline-warn" role="alert">Não foi possível consultar os pedidos. Confira a conexão e o acesso administrativo.</p>'+refresh;
+  const counts=Object.keys(adminOrderLabels).map(t=>adminOrders.filter(o=>o.status===t).length);
+  const tabs=Object.entries(adminOrderLabels).map(([t,label],i)=>`<button class="tab ${adminOrdersTab===t?'active':''}" onclick="selectAdminOrdersTab('${t}')">${label} (${counts[i]})</button>`).join('');
+  const cards=adminOrders.filter(o=>o.status===adminOrdersTab).map(o=>`<article class="order-entry"><h2>Pedido nº ${escapeHTML(o.id)}</h2><small>${escapeHTML(o.customer_name)} · ${escapeHTML(new Date(o.created_at).toLocaleString('pt-BR'))}</small><small>${escapeHTML(o.store_name)} · ${adminOrderLabels[o.status]}</small>${o.order_items.map(i=>`<div class="order-line"><div class="grow"><b>${escapeHTML(i.product_name)}</b><small>${escapeHTML(i.quantity)} × ${money(i.unit_price)}</small></div><b>${money(Number(i.quantity)*Number(i.unit_price))}</b></div>`).join('')}<div class="cart-total"><span>Total de brincadeira</span><span>${money(o.total_amount)}</span></div></article>`).join('');
+  return heading+'<p class="tiny">Consulta online · Alterações de status e cancelamento ainda indisponíveis.</p><div class="tabs" style="flex-wrap:wrap">'+tabs+'</div>'+ (cards||'<p class="muted">Nenhum pedido nesta etapa.</p>')+refresh;
+}
+
 let page='home',tab='Novos',opened=true,shopName='Mercadinho da Mimizinha',color='#1684ed',symbol='🧸';
 const money=v=>Number(v).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const root=document.getElementById('view');
@@ -1448,6 +1509,7 @@ function go(p){
   window.scrollTo(0,0);
   if(p==='preview'||p==='products'||(inviteTokenFromURL && ['cart','online-checkout'].includes(p)))loadRemoteProducts();
   if(p==='preview'||p==='products')loadOnlineStoreStatus();
+   if(p==='orders' && adminAccessToken) loadAdminOrders();
 }
 function changeTab(t){tab=t;render()}
 function toggle(){
@@ -1542,7 +1604,7 @@ function render(){
   let html = '';
 if(page==='home')html=`<div class="home-screen"><section class="card hero"><div class="art">🏪 🧸 🚗 ⚽</div><h1>Olá, Mimizinha!</h1><p>Vamos cuidar da sua lojinha?</p></section><section class="card status"><div><b>${shopName}</b><div class="muted">${onlineStoreStatus === 'ready'
   ? (onlineStoreOpen ? '🟢 Loja online aberta' : '🔴 Loja online fechada')
-  : '🟡 Entre em Produtos para verificar o estado online'}</div></div></section><section class="grid"><button class="tile" onclick="go('products')"><span class="emoji">📦</span>Produtos</button><button class="tile" onclick="go('orders')">${orders.filter(o=>o.status==='Novos').length?`<span class="count">${orders.filter(o=>o.status==='Novos').length}</span>`:''}<span class="emoji">📋</span>Pedidos</button><button class="tile" onclick="go('sales')"><span class="emoji">📊</span>Minhas vendas</button><button class="tile" onclick="go('shop')"><span class="emoji">🏪</span>Minha lojinha</button></section><button class="button secondary" onclick="go('preview')">👀 Ver minha loja</button></div>`;
+  : '🟡 Entre em Produtos para verificar o estado online'}</div></div></section><section class="grid"><button class="tile" onclick="go('products')"><span class="emoji">📦</span>Produtos</button><button class="tile" onclick="go('orders')"><span class="count" id="orders-count" ${adminOrdersCount()?'':'hidden'}>${adminOrdersCount()}</span><span class="emoji">📋</span>Pedidos</button><button class="tile" onclick="go('sales')"><span class="emoji">📊</span>Minhas vendas</button><button class="tile" onclick="go('shop')"><span class="emoji">🏪</span>Minha lojinha</button></section><button class="button secondary" onclick="go('preview')">👀 Ver minha loja</button></div>`;
 if(page==='products')html=header('Meus produtos')+adminPanelHTML()+remoteAdminHTML()+`<div class="card"><h2>📱 Produtos deste aparelho</h2><input placeholder="🔎 Buscar produto" aria-label="Buscar produto" oninput="filterProducts(this.value)"><p id="feedback" class="note" hidden></p><div id="product-list">${productRows(products)}</div><button class="button" onclick="showAdd()">＋ Adicionar produto</button><p class="tiny">Produtos cadastrados: ${products.length}/100. Salvos apenas neste navegador.</p></div>`;
 if(page==='form'||page==='edit'){
  const p=page==='edit'?products.find(x=>x.id===editId):null;
@@ -1581,7 +1643,7 @@ if(page==='online-checkout'){
 
 if(page==='checkout')html=header('Confirmar pedido')+`<section class="card"><h2>🛒 Quase lá!</h2><p class="muted">Informe seu apelido para identificar o pedido de brincadeira.</p><div class="field"><label for="buyer-name">Seu apelido</label><input id="buyer-name" maxlength="35" placeholder="Ex.: Papai, Vovó, Tia Ana"></div><p id="checkout-error" class="inline-warn" aria-live="polite"></p><div class="cart-total"><span>Total</span><span>${money(cartTotal())}</span></div><button class="button" onclick="confirmOrder()">Confirmar pedido de brincadeira</button><button class="button secondary" onclick="go('cart')">← Voltar ao carrinho</button><p class="tiny">Nenhum pagamento real.</p></section>`;
 if(page==='order-success')html=header('Pedido confirmado')+`<section class="card hero"><div class="art">🎉🛒</div><h2>Pedido enviado!</h2><p>A Mimizinha já pode preparar os produtos.</p><button class="button" onclick="viewOrder(activeOrderId)">Ver meu pedido</button><button class="button secondary" onclick="go('home')">Voltar ao início</button></section>`;
-if(page==='orders')html=header('Meus pedidos')+`<div class="card"><div class="tabs">${['Novos','Preparando','Entregues'].map(t=>`<button class="tab ${tab===t?'active':''}" onclick="changeTab('${t}')">${t}</button>`).join('')}</div>${orders.filter(o=>o.status===tab).map(o=>`<div class="order-entry"><b>Pedido #${escapeHTML(o.id.slice(-6))}</b><small>${escapeHTML(o.buyer)} · ${o.items.reduce((a,l)=>a+l.qty,0)} unidades · ${money(o.total)}</small><button class="button secondary" onclick="viewOrder('${o.id}')">Ver pedido →</button></div>`).join('')||'<p class="muted">Nenhum pedido nesta etapa.</p>'}</div>`;
+if(page==='orders')html=header('Meus pedidos')+adminOrdersHTML()+`<h2>📱 Pedidos deste aparelho</h2>`+localOrdersHTML();
 if(page==='order-detail')html=orderDetail();
 if(page==='sales'){const delivered=orders.filter(o=>o.status==='Entregues'),units=delivered.reduce((a,o)=>a+o.items.reduce((b,l)=>b+l.qty,0),0),total=delivered.reduce((a,o)=>a+o.total,0);html=header('Minhas vendas')+`<div class="card"><div class="statrow"><div class="stat"><strong>${delivered.length}</strong><small>Pedidos entregues</small></div><div class="stat"><strong>${units}</strong><small>Produtos vendidos</small></div><div class="stat"><strong>${money(total)}</strong><small>Dinheiro de brincadeira</small></div></div><h2 style="margin-top:24px">Histórico</h2>${delivered.map(o=>`<div class="order-entry"><b>🎉 ${escapeHTML(o.buyer)}</b><small>${o.items.reduce((a,l)=>a+l.qty,0)} unidades · ${money(o.total)}</small><button class="button secondary" onclick="viewOrder('${o.id}')">Ver pedido</button></div>`).join('')||'<p class="muted">As vendas aparecem aqui quando os pedidos forem entregues.</p>'}<p class="tiny">Valores fictícios.</p></div>`}
 if(page==='shop')html=header('Minha lojinha')+`<div class="card"><label for="shopname">Nome da loja</label><input id="shopname" maxlength="40" value="${shopName.replaceAll('"','&quot;')}" oninput="shopName=this.value"><h2 style="margin-top:20px">Cor principal</h2><div class="swatches">${['#1684ed','#ed579d','#18b76b','#ffbd2e','#9459e9','#f16c37'].map(c=>`<button class="swatch ${c===color?'selected':''}" style="background:${c}" aria-label="Escolher cor" onclick="color='${c}';render()"></button>`).join('')}</div><h2 style="margin-top:20px">Símbolo</h2><div class="swatches">${['🧸','🚀','⚽','⭐','🎮','🌈'].map(s=>`<button class="swatch ${s===symbol?'selected':''}" style="width:49px;height:49px;font-size:23px" onclick="symbol='${s}';render()">${s}</button>`).join('')}</div><button class="button" onclick="go('home')">Salvar alterações</button></div>`;
@@ -1716,6 +1778,10 @@ if (inviteTokenFromURL) {
   window.addEventListener('online', validateFamilyInvite);
 } else {
   restoreAdminSession();
+  setInterval(loadAdminOrders,30000);
+  window.addEventListener('focus',loadAdminOrders);
+  window.addEventListener('online',loadAdminOrders);
+  window.addEventListener('offline',()=>{resetAdminOrders();adminOrdersStatus='error';updateAdminOrdersUI();});
 }
 
 </script></body></html>
