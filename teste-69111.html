@@ -1296,6 +1296,12 @@ async function validateOnlineCheckout() {
       }
       throw new Error('Pedido sem confirmação. Recupere o mesmo pedido; não crie outro. Se persistir, peça ajuda ao responsável.');
     }
+    // TESTE TEMPORARIO 691.12.13 — simular perda da resposta de criacao.
+    if (Number(invitedStore?.store_id) === 23 && pending.buyer === 'Familiar Teste 4' &&
+        !localStorage.getItem(ONLINE_PENDING_KEY + '_teste_perda_resposta')) {
+      localStorage.setItem(ONLINE_PENDING_KEY + '_teste_perda_resposta', pending.id);
+      throw new TypeError('Simulacao de perda da resposta do pedido');
+    }
     const orderId = await response.json();
     if (!Number.isSafeInteger(orderId) || orderId<1) throw new Error('Confirmação indisponível. Peça ajuda ao responsável.');
     if (!current()) return;
