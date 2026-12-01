@@ -1026,8 +1026,23 @@ async function remoteSave() {
 
 // 692.6.61 — movimentações online independentes dos dados cadastrais.
 const STOCK_PENDING_KEY='evobrinque_stock_pending_v2_'+ADMIN_USER_ID+'_'+ACTIVE_STORE_ID;
+const STOCK_TRACE_KEY=STOCK_PENDING_KEY+'_trace';
+function validStockOperation(op){
+  if(!op||!['replenishment','correction'].includes(op.type)||!op.args||typeof op.args!=='object'||Array.isArray(op.args))return false;
+  const a=op.args;
+  const keys=op.type==='replenishment'?['p_product_id','p_request_id','p_quantity']:['p_product_id','p_request_id','p_expected_stock','p_expected_version','p_new_stock'];
+  if(Object.keys(a).length!==keys.length||!keys.every(k=>Object.prototype.hasOwnProperty.call(a,k)))return false;
+  const integer=(v,min,max=Number.MAX_SAFE_INTEGER)=>Number.isSafeInteger(v)&&v>=min&&v<=max;
+  if(!integer(a.p_product_id,1)||typeof a.p_request_id!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(a.p_request_id))return false;
+  return op.type==='replenishment'?integer(a.p_quantity,1,999999):integer(a.p_expected_stock,0,2147483647)&&integer(a.p_expected_version,0)&&integer(a.p_new_stock,0,999999)&&a.p_expected_stock!==a.p_new_stock;
+}
+function traceStockOperation(stage,op,rpc,code=null){
+  const entry={at:new Date().toISOString(),stage,type:op.type,rpc,args:{...op.args},code};
+  console.info('[EVOBRINQUE estoque]',entry);
+  try{const old=JSON.parse(sessionStorage.getItem(STOCK_TRACE_KEY)||'[]');sessionStorage.setItem(STOCK_TRACE_KEY,JSON.stringify([...(Array.isArray(old)?old:[]),entry].slice(-30)));}catch(e){/* diagnóstico não interfere na operação */}
+}
 function remoteStockPending(){
-  try {const raw=sessionStorage.getItem(STOCK_PENDING_KEY);return raw?JSON.parse(raw):null;}
+  try {const raw=sessionStorage.getItem(STOCK_PENDING_KEY);if(!raw)return null;const op=JSON.parse(raw);return validStockOperation(op)?op:{invalid:true};}
   catch(e){return {invalid:true};}
 }
 function remoteStockHTML(p){
@@ -1038,31 +1053,38 @@ function remoteStockHTML(p){
   return `<hr><h2>Estoque atual: ${escapeHTML(p.stock)} unidades</h2><h2>📦 Repor estoque</h2><div class="field"><label for="remote-received">Unidades recebidas</label><input id="remote-received" type="number" min="1" max="999999" step="1"></div><button class="button secondary" ${disabled} onclick="startRemoteStock('replenishment')">＋ Repor estoque</button><button class="button secondary" ${disabled} onclick="startRemoteStock('correction')">✏️ Corrigir quantidade</button>`;
 }
 function startRemoteStock(type){
-  if(remoteBusy||!adminAccessToken||remoteStockPending()||remoteStatus!=='ready')return;
+  if(!['replenishment','correction'].includes(type)||remoteBusy||!adminAccessToken||remoteStockPending()||remoteStatus!=='ready')return;
   const p=remoteProducts.find(p=>p.id===remoteEditId);
   if(!p||!Number.isSafeInteger(Number(p.stock_version)))return;
-  const snapshot={id:p.id,stock:Number(p.stock),version:Number(p.stock_version)};
+  const snapshot={id:Number(p.id),name:String(p.name),stock:Number(p.stock),version:Number(p.stock_version)};
   const raw=type==='replenishment'?document.getElementById('remote-received')?.value:prompt('Qual é o estoque total correto?',String(snapshot.stock));
   if(raw==null||raw.trim()===''||!validQty(raw)||(type==='replenishment'&&Number(raw)===0))return alert('Informe uma quantidade inteira válida.');
   if(type==='correction'&&Number(raw)===snapshot.stock)return alert('O estoque já está nessa quantidade.');
-  if(type==='correction'&&!confirm(`Confirmar correção de ${snapshot.stock} para ${Number(raw)} unidades? Se o estoque mudou, a operação será recusada.`))return;
+  const description=type==='replenishment'?`Repor ${Number(raw)} unidades de ${snapshot.name}? O acréscimo será aplicado ao saldo atual do servidor.`:`Corrigir ${snapshot.name} de ${snapshot.stock} para ${Number(raw)} unidades? Se o estoque mudou, a operação será recusada.`;
+  if(!confirm(description))return;
   const args={p_product_id:snapshot.id,p_request_id:crypto.randomUUID()};
   if(type==='replenishment')args.p_quantity=Number(raw);
   else Object.assign(args,{p_expected_stock:snapshot.stock,p_expected_version:snapshot.version,p_new_stock:Number(raw)});
   const operation={type,args};
+  if(!validStockOperation(operation))return alert('Dados da movimentação inválidos.');
   try{sessionStorage.setItem(STOCK_PENDING_KEY,JSON.stringify(operation));}catch(e){return alert('Não foi possível guardar a movimentação com segurança.');}
   retryRemoteStock(operation);
 }
 async function retryRemoteStock(operation=null){
   if(remoteBusy||!adminAccessToken||inviteTokenFromURL)return;
   const pending=operation||remoteStockPending();
-  if(!pending||!['replenishment','correction'].includes(pending.type)||!pending.args||!(/^[0-9a-f-]{36}$/i.test(pending.args.p_request_id)))return alert('Movimentação pendente inválida. Peça ajuda ao responsável.');
+  if(!validStockOperation(pending))return alert('Movimentação pendente inválida. Peça ajuda ao responsável.');
+  const saved=remoteStockPending();
+  if(!validStockOperation(saved)||saved.type!==pending.type||Object.keys(saved.args).some(k=>saved.args[k]!==pending.args[k]))return alert('A movimentação original não corresponde aos dados guardados.');
+  const rpc=pending.type==='replenishment'?'replenish_owned_product_stock':'correct_owned_product_stock';
   const generation=adminSessionGeneration;
   const current=()=>generation===adminSessionGeneration&&Boolean(adminAccessToken);
   remoteBusy=true;render();
   try{
     const client=initializeSupabaseClient();
-    const {data,error}=await client.rpc(pending.type==='replenishment'?'replenish_owned_product_stock':'correct_owned_product_stock',pending.args).abortSignal(AbortSignal.timeout(15000));
+    traceStockOperation('envio',pending,rpc);
+    const {data,error}=await client.rpc(rpc,pending.args).abortSignal(AbortSignal.timeout(15000));
+    traceStockOperation(error?'erro':'resposta',pending,rpc,error?String(error.code||'sem_codigo'):null);
     if(!current())return;
     if(error){
       if(error.code==='P0001'&&['Estoque alterado. Atualize os dados antes de corrigir','Produto arquivado','Limite de estoque excedido','Dados de reposicao invalidos','Dados de correcao invalidos'].includes(error.message)){
@@ -1076,7 +1098,7 @@ async function retryRemoteStock(operation=null){
     sessionStorage.removeItem(STOCK_PENDING_KEY);
     remoteMessage='✅ Movimentação confirmada. Consultando saldo atual.';
     await loadRemoteProducts();
-  }catch(e){if(current())remoteMessage='Movimentação sem confirmação. Use Recuperar movimentação; não inicie outra.';}
+  }catch(e){traceStockOperation('sem_confirmacao',pending,rpc);if(current())remoteMessage='Movimentação sem confirmação. Use Recuperar movimentação; não inicie outra.';}
   finally{if(current()){remoteBusy=false;render();}}
 }
 
