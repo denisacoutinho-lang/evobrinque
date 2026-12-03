@@ -2,7 +2,7 @@
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Evobrinque — Protótipo v1.6.0</title>
+<title>Evobrinque — Protótipo v1.6.0</title>a
 <style>
 :root{--blue:#1859c9;--navy:#153178;--green:#0dbb68;--bg:#f3f8ff;--pink:#f96aab;--shadow:0 6px 22px #24447818}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--navy);font-family:system-ui,-apple-system,Segoe UI,sans-serif}.app{max-width:520px;min-height:100dvh;margin:auto;background:linear-gradient(#e4f5ff,#fff 300px);padding:18px 16px 30px}.brand{font-size:29px;font-weight:1000;letter-spacing:-1px;text-align:center;color:#1379df;text-shadow:1px 2px #fff}.brand span{color:#f05c6d}.tag{text-align:center;font-size:10px;font-weight:800;letter-spacing:2px;color:#647aa8}.top{display:flex;align-items:center;gap:10px;margin:18px 0}.back{border:0;background:white;border-radius:14px;padding:10px 13px;color:var(--navy);font-size:20px;box-shadow:var(--shadow)}h1{font-size:25px;margin:10px 0}h2{font-size:19px;margin:0 0 10px}.card{background:white;border-radius:22px;padding:18px;box-shadow:var(--shadow);margin:14px 0}.hero{background:linear-gradient(115deg,#e9f5ff,#fff5dc);text-align:center}.hero .art{font-size:62px;line-height:1.4}.hero p{margin:8px 0;color:#61739a}.status{display:flex;align-items:center;justify-content:space-between;gap:10px}.status button{border:0;border-radius:999px;background:#d8f9e8;color:#087945;padding:10px 14px;font-weight:800}.status button.closed{background:#ffe6e8;color:#ab2d41}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.tile{border:0;border-radius:20px;min-height:134px;padding:15px 8px;background:#e6f1ff;color:var(--navy);font-weight:900;font-size:16px;box-shadow:var(--shadow);position:relative}.tile:nth-child(2){background:#fff0f7}.tile:nth-child(3){background:#e9faee}.tile:nth-child(4){background:#f3ebff}.emoji{display:block;font-size:40px;margin-bottom:8px}.count{position:absolute;top:8px;right:10px;background:#f3426c;color:#fff;border-radius:999px;padding:3px 8px;font-size:12px}.button{border:0;border-radius:16px;background:var(--green);color:white;font-weight:900;padding:14px 18px;font-size:16px;width:100%;margin-top:10px}.secondary{background:#e8f1ff;color:var(--blue)}.muted{color:#64769c;font-size:13px}.item{display:flex;align-items:center;gap:12px;padding:13px 0;border-bottom:1px solid #e8edf5}.item:last-child{border-bottom:0}.pic{font-size:36px;background:#eff6ff;border-radius:14px;padding:10px}.grow{flex:1}.item b{display:block}.item small{color:#63769a}.tabs{display:flex;gap:6px}.tab{flex:1;border:0;background:#eaf1fa;border-radius:12px;padding:11px 5px;color:var(--navy);font-weight:800;font-size:12px}.tab.active{background:var(--blue);color:white}.statrow{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.stat{background:#f0f7ff;border-radius:16px;padding:12px 5px;text-align:center}.stat strong{display:block;font-size:20px}.stat small{font-size:11px;color:#61739a}.swatches{display:flex;gap:8px;flex-wrap:wrap}.swatch{height:35px;width:35px;border-radius:50%;border:3px solid white;box-shadow:0 0 0 1px #d4dfef}.swatch.selected{outline:3px solid #123e91}input{width:100%;border:2px solid #dce6f5;border-radius:12px;padding:12px;font:inherit;color:var(--navy)}label{display:block;font-weight:800;margin-bottom:6px}.foot{text-align:center;color:#8393b0;font-size:12px;margin-top:26px}.hide{display:none}.tiny{font-size:12px;color:#6d7e9d}
 /* V1.1: tela inicial compacta, sem rolagem na maioria dos celulares */
@@ -1294,11 +1294,11 @@ function cartView(){
  <button class="button secondary" onclick="go('preview')">← Voltar à vitrine</button></section>`
 }
  // V1.9 — validação inicial do pedido online.
-// Nenhum pedido é enviado ao Supabase nesta etapa.
+// Envio controlado pelo Supabase durante os testes.
 
 
-// 691.2: integracao preparada; liberacao depende de validacao posterior.
-const ONLINE_ORDER_ENABLED = false;
+// 693.3.2: envio habilitado na interface; autorizacao controlada pelo servidor.
+const ONLINE_ORDER_ENABLED = true;
 let onlineOrderBusy = false;
 let onlineOrderNotice = '';
 let onlineOrderReceipt = null;
@@ -1764,7 +1764,7 @@ if(page==='online-checkout'){
     '<input id="online-buyer-name" readonly value="'+escapeHTML(familyGuestName)+'"></div>'+
     (onlinePending || onlineOrderReceipt ? '<p class="note">O valor definitivo deverá ser confirmado pelo registro do pedido.</p>' : '<div class="cart-total"><span>Total de brincadeira</span><span>'+money(total)+'</span></div>')+
     (onlinePending?'':onlineWarnings())+
-    '<p class="note" id="online-checkout-message" role="status" aria-live="polite">'+escapeHTML(!onlinePending && (onlineStoreStatus !== 'ready' || onlineStoreOpen !== true) ? 'A lojinha está fechada ou indisponível.' : (onlineOrderNotice || (onlinePending ? 'Pedido anterior sem confirmação. Use o mesmo apelido para recuperar.' : 'Nenhum pedido será enviado nesta etapa.')))+'</p>'+
+    '<p class="note" id="online-checkout-message" role="status" aria-live="polite">'+escapeHTML(!onlinePending && (onlineStoreStatus !== 'ready' || onlineStoreOpen !== true) ? 'A lojinha está fechada ou indisponível.' : (onlineOrderNotice || (onlinePending ? 'Pedido anterior sem confirmação. Use o mesmo apelido para recuperar.' : 'Confira os dados antes de confirmar. Nenhum pagamento real.')))+'</p>'+
    '<button class="button online-checkout-verify" '+(!onlineCanCheckout() || onlineOrderReceipt ? 'disabled ' : '')+'onclick="validateOnlineCheckout()">'+(onlineOrderBusy?'Aguarde...':onlinePending?'Recuperar pedido anterior':onlineStoreStatus !== 'ready' || onlineStoreOpen !== true ? '🔒 Lojinha fechada — pedidos indisponíveis' : onlineStockIssues().length?'Ajuste o carrinho':ONLINE_ORDER_ENABLED?'Confirmar pedido':'Verificar meu pedido ✓')+'</button>'+
     '<button class="button secondary" onclick="go(\'cart\')">← Voltar ao carrinho</button>'+
     '</section>';
