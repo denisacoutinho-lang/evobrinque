@@ -1786,7 +1786,7 @@ ${inviteTokenFromURL
     ? (onlineStoreOpen ? '🟢 Lojinha online aberta' : '🔴 Lojinha online fechada')
     : '🟡 Estado da lojinha online indisponível')}
 
-</p>${inviteTokenFromURL && familyGuestEntered ? '<p>Olá, '+escapeHTML(familyGuestName)+'!</p>' : ''}</section><div class="cart-top" style="margin:14px 0"><h2>Produtos da lojinha</h2><button class="button secondary" onclick="go('cart')">🛒 Carrinho (${onlineCartUnits()})</button></div><p id="feedback" class="note" hidden></p><div id="remote-products" class="shop-grid">${remotePanelHTML()}</div>${true ? '' : '<p class="remote-caption" style="margin-top:18px">📱 Produtos deste aparelho · Compras de teste locais</p>'}${inviteTokenFromURL ? '' : `<div class="shop-grid">${''}</div>`}${!inviteTokenFromURL && cartUnits()?`<button class="button cart-floating" onclick="go('cart')">🛒 Ver carrinho · ${cartUnits()} ${cartUnits()===1?'item':'itens'} · ${money(cartTotal())}</button>`:''}<p class="tiny">Produtos sincronizados na lojinha. ${ONLINE_ORDER_ENABLED?'Pedidos online habilitados.':'Envio de pedidos online temporariamente indisponível.'}</p>`}
+</p>${inviteTokenFromURL && familyGuestEntered ? '<p>Olá, '+escapeHTML(familyGuestName)+'!</p><button class="button secondary" style="width:auto;margin:8px auto 0;padding:8px 14px;font-size:14px" onclick="confirmFamilySwitch()">Trocar usuário</button>' : ''}</section><div class="cart-top" style="margin:14px 0"><h2>Produtos da lojinha</h2><button class="button secondary" onclick="go('cart')">🛒 Carrinho (${onlineCartUnits()})</button></div><p id="feedback" class="note" hidden></p><div id="remote-products" class="shop-grid">${remotePanelHTML()}</div>${true ? '' : '<p class="remote-caption" style="margin-top:18px">📱 Produtos deste aparelho · Compras de teste locais</p>'}${inviteTokenFromURL ? '' : `<div class="shop-grid">${''}</div>`}${!inviteTokenFromURL && cartUnits()?`<button class="button cart-floating" onclick="go('cart')">🛒 Ver carrinho · ${cartUnits()} ${cartUnits()===1?'item':'itens'} · ${money(cartTotal())}</button>`:''}<p class="tiny">Produtos sincronizados na lojinha. ${ONLINE_ORDER_ENABLED?'Pedidos online habilitados.':'Envio de pedidos online temporariamente indisponível.'}</p>`}
 if(page==='cart')html=inviteTokenFromURL?onlineCartView():(onlineCartUnits()>0?onlineCartView():cartView());
 root.classList.toggle('shopping-theme',['preview','cart','checkout','order-success'].includes(page));
 root.style.setProperty('--shop-accent',color);
@@ -1832,6 +1832,41 @@ function restoreFamilyIdentity() {
   familyGuestEntered = true;
   page = 'preview';
   return true;
+}
+// 694.3: troca de identificação sem transferir carrinho ou pedido incerto.
+function confirmFamilySwitch() {
+  if (!inviteTokenFromURL || !familyGuestEntered || inviteValidationStatus !== 'valid') return;
+  if (onlineOrderBusy) return alert('Aguarde a conclusão da operação.');
+  // Um pedido incerto deve ser reconciliado pelo usuário original antes da troca.
+  try {
+    if (onlinePending || localStorage.getItem(ONLINE_PENDING_KEY))
+      return alert('Existe um pedido sem confirmação. Peça ajuda ao responsável antes de trocar de usuário.');
+  } catch (e) { return alert('Não foi possível verificar os dados locais com segurança.'); }
+  const generation = familyInviteGeneration;
+  askConfirm('👤','Trocar usuário?', 'Sua identificação será removida e o carrinho será esvaziado neste aparelho. Você poderá informar outro apelido.', 'Sim, trocar usuário', 'Voltar', () => {
+    if (generation !== familyInviteGeneration || !familyGuestEntered || inviteValidationStatus !== 'valid' || onlineOrderBusy) return;
+    try {
+      if (onlinePending || localStorage.getItem(ONLINE_PENDING_KEY))
+        return alert('Existe um pedido sem confirmação. Peça ajuda ao responsável.');
+      localStorage.removeItem(ONLINE_CART_KEY);
+      localStorage.removeItem(FAMILY_IDENTITY_KEY);
+    } catch (e) { return alert('Não foi possível limpar os dados locais. Tente novamente.'); }
+    forgetFamilyIdentity();
+    familyInviteGeneration++;
+    remoteRequest++;
+    familyGuestEntered = false;
+    familyGuestName = '';
+    onlineCart = {};
+    onlineCartNotice = '';
+    onlineOrderNotice = '';
+    onlineOrderReceipt = null;
+    remoteProducts = [];
+    remoteStatus = 'unauthorized';
+    onlineStoreOpen = null;
+    onlineStoreStatus = 'unauthorized';
+    page = 'preview';
+    render();
+  });
 }
  function enterFamilyShop() {
   if (inviteValidationStatus !== 'valid' || !invitedStore) return;
