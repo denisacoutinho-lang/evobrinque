@@ -124,11 +124,12 @@ function initializeSupabaseClient() {
     if (inviteTokenFromURL) return;
 
         
-    if (event === 'SIGNED_OUT') {
+    if (event === 'SIGNED_OUT' || (adminAccessToken && session?.user?.id && session.user.id!==ADMIN_USER_ID)) {
       adminSessionGeneration++;
       adminAccessToken = null;
+      ADMIN_USER_ID=null; ACTIVE_STORE_ID=null; ownedStores=[]; STOCK_PENDING_KEY=''; STOCK_TRACE_KEY='';
       resetAdminOrders();
-      adminEmail = '';
+      adminEmail = ''; accountNotice='';
 
       onlineStoreOpen = null;
       onlineStoreStatus = 'unauthorized';
@@ -182,7 +183,7 @@ async function loadRemoteProducts({background = false} = {}) {
       updateRemotePanel();
       return;
     }
-  } else if (!adminAccessToken) {
+  } else if (!adminAccessToken || !ACTIVE_STORE_ID) {
     remoteStatus = 'unauthorized';
     updateRemotePanel();
     return;
@@ -300,7 +301,7 @@ function remotePanelHTML(){
 }
 function updateRemotePanel(){const panel=document.getElementById('remote-products');if(panel)panel.innerHTML=remotePanelHTML();if(page==='products'&&document.getElementById('remote-admin-message'))render();}
 // V1.6: autenticação administrativa; senha nunca é armazenada.
-const ADMIN_USER_ID='049b07ca-d164-4279-a74f-871cf2f6436f';
+let ADMIN_USER_ID=null, ownedStores=[], accountNotice='';
 let adminAccessToken=null,adminEmail='';
 // Uma operação administrativa de autenticação por vez, nesta página.
 let adminAuthOperation = null;
@@ -325,7 +326,9 @@ function adminPanelHTML(){
 if(adminAccessToken)return `<section class="card admin-login">
 <h2>🔐 Acesso administrativo</h2>
 <p class="admin-ok">✅ Conectado${adminEmail?' como '+escapeHTML(adminEmail):''}.</p>
-<p class="muted">Login ativo. Você pode gerenciar os produtos online abaixo.</p>
+<p class="muted">${escapeHTML(accountNotice)}</p>
+${ownedStores.length?`<label for="owned-store">Sua lojinha</label><select id="owned-store" onchange="selectOwnedStore(Number(this.value))" ${adminAuthOperation||remoteBusy||adminOrderAction||onlineStoreBusy||inviteBusy?'disabled':''}><option value="">Selecione</option>${ownedStores.map(s=>`<option value="${s.store_id}" ${s.store_id===ACTIVE_STORE_ID?'selected':''}>${escapeHTML(s.store_name)}</option>`).join('')}</select>`:''}
+${ACTIVE_STORE_ID ? `
 <div class="note" role="status">
   <b>🏪 Estado da lojinha online:</b>
   ${onlineStoreStatus === 'ready'
@@ -347,11 +350,11 @@ if(adminAccessToken)return `<section class="card admin-login">
 
 <button class="button secondary" onclick="generateFamilyInvite()">🔗 Gerar convite para familiares</button>
 
-${familyInviteToken ? '<button class="button secondary" onclick="copyFamilyInvite()">📋 Copiar convite</button>' : ''}
+${familyInviteToken ? '<button class="button secondary" onclick="copyFamilyInvite()">📋 Copiar convite</button>' : ''}` : ''}
 <button class="button secondary" id="admin-logout" onclick="adminLogout()" ${adminAuthOperation ? 'disabled' : ''}>${adminAuthOperation === 'logout' ? 'Encerrando sessão...' : 'Sair da conta'}</button>
 
 </section>`;
- return `<section class="card admin-login"><h2>🔐 Acesso administrativo</h2><p class="muted">Entre com a conta administrativa já criada no Supabase. Os produtos locais continuam funcionando normalmente.</p><form onsubmit="adminLogin(event)"><div class="field"><label for="admin-email">E-mail</label><input id="admin-email" type="email" autocomplete="username" required maxlength="254" placeholder="E-mail da conta administrativa"></div><div class="field"><label for="admin-password">Senha</label><input id="admin-password" type="password" autocomplete="current-password" required placeholder="Senha da conta administrativa"></div><p class="admin-error" id="admin-error" role="alert"></p><button class="button" id="admin-submit" type="submit" ${adminAuthOperation ? 'disabled' : ''}>${adminAuthOperation ? 'Aguarde, verificando acesso...' : 'Entrar como administrador'}</button></form><p class="tiny">A senha não é salva neste aparelho.</p></section>`;
+ return `<section class="card admin-login"><h2>🔐 Acesso administrativo</h2><p class="muted">Entre com a conta administrativa já criada no Supabase. Os produtos locais continuam funcionando normalmente.</p><form onsubmit="adminLogin(event)"><div class="field"><label for="admin-email">E-mail</label><input id="admin-email" type="email" autocomplete="username" required maxlength="254" placeholder="E-mail da conta administrativa"></div><div class="field"><label for="admin-password">Senha</label><input id="admin-password" type="password" autocomplete="current-password" required placeholder="Senha da conta administrativa"></div><p class="admin-error" id="admin-error" role="alert">${escapeHTML(accountNotice)}</p><button class="button" id="admin-submit" type="submit" ${adminAuthOperation ? 'disabled' : ''}>${adminAuthOperation ? 'Aguarde, verificando acesso...' : 'Entrar como administrador'}</button></form><p class="tiny">A senha não é salva neste aparelho.</p></section>`;
 }
 
 async function adminLogin(event) {
@@ -396,8 +399,7 @@ async function adminLogin(event) {
 
     if (!isCurrentAttempt()) return;
 
-    if (userError || !userData.user ||
-        userData.user.id !== ADMIN_USER_ID) {
+    if (userError || !userData.user) {
 
       const message = userError || !userData.user
         ? 'Não foi possível confirmar a conta.'
@@ -421,15 +423,16 @@ async function adminLogin(event) {
     if (
       sessionError ||
       !currentData.session?.access_token ||
-      currentData.session.user?.id !== ADMIN_USER_ID
+      currentData.session.user?.id !== userData.user.id
     ) {
       throw new Error('Não foi possível confirmar a sessão administrativa.');
     }
 
+    ADMIN_USER_ID=userData.user.id;
     adminAccessToken = currentData.session.access_token;
     adminEmail = userData.user.email || email;
 
-    await loadOnlineStoreStatus();
+    await loadOwnedStores();
 
     if (!isCurrentAttempt() || !adminAccessToken) return;
 
@@ -475,6 +478,7 @@ async function adminLogout() {
 
     adminSessionGeneration++;
     adminAccessToken = null;
+      ADMIN_USER_ID=null; ACTIVE_STORE_ID=null; ownedStores=[]; STOCK_PENDING_KEY=''; STOCK_TRACE_KEY='';
       resetAdminOrders();
     adminEmail = '';
 
@@ -521,6 +525,13 @@ async function restoreAdminSession() {
   try {
     const client = initializeSupabaseClient();
 
+    if(authCallback){
+      if(authCallback.type==='magiclink' && authCallback.access && authCallback.refresh){
+        const credentials={access_token:authCallback.access,refresh_token:authCallback.refresh}; authCallback.access=null; authCallback.refresh=null;
+        const {error:callbackError}=await client.auth.setSession(credentials);
+        if(callbackError) throw new Error('Link inválido ou expirado.');
+      } else { await client.auth.signOut({scope:'local'}); accountNotice='Link inválido ou fluxo ainda não disponível.'; return; }
+    }
     const { data, error } = await client.auth.getSession();
 
     if (!isCurrentAttempt()) return;
@@ -534,10 +545,7 @@ async function restoreAdminSession() {
 
     if (userError || !userData.user) return;
 
-    if (userData.user.id !== ADMIN_USER_ID) {
-      await client.auth.signOut({ scope: 'local' });
-      return;
-    }
+    
 
     const { data: currentData, error: sessionError } =
       await client.auth.getSession();
@@ -547,13 +555,14 @@ async function restoreAdminSession() {
     if (
       sessionError ||
       !currentData.session?.access_token ||
-      currentData.session.user?.id !== ADMIN_USER_ID
+      currentData.session.user?.id !== userData.user.id
     ) return;
 
+    ADMIN_USER_ID=userData.user.id;
     adminAccessToken = currentData.session.access_token;
     adminEmail = userData.user.email || '';
 
-    await loadOnlineStoreStatus();
+    await loadOwnedStores();
 
     if (!isCurrentAttempt() || !adminAccessToken) return;
 
@@ -563,8 +572,9 @@ async function restoreAdminSession() {
 
   } catch (error) {
     if (!isCurrentAttempt()) return;
-
+    accountNotice='Não foi possível confirmar a sessão. Entre novamente.';
     adminAccessToken = null;
+      ADMIN_USER_ID=null; ACTIVE_STORE_ID=null; ownedStores=[]; STOCK_PENDING_KEY=''; STOCK_TRACE_KEY='';
       resetAdminOrders();
     adminEmail = '';
     onlineStoreOpen = null;
@@ -575,7 +585,34 @@ async function restoreAdminSession() {
   }
 }
 
-const ACTIVE_STORE_ID = 1;
+let ACTIVE_STORE_ID = null;
+async function loadOwnedStores(){
+  const generation=adminSessionGeneration;
+  const client=initializeSupabaseClient();
+  const {data,error}=await client.rpc('get_owned_stores').abortSignal(AbortSignal.timeout(10000));
+  if(generation!==adminSessionGeneration||!adminAccessToken)return;
+  if(error||!Array.isArray(data)||data.some(s=>!Number.isSafeInteger(s.store_id)||s.store_id<1||typeof s.store_name!=='string'||typeof s.is_open!=='boolean')){
+    accountNotice='Não foi possível consultar suas lojinhas. Saia e entre novamente.'; ownedStores=[]; return;
+  }
+  ownedStores=data;
+  accountNotice=data.length?'Selecione sua lojinha.':'Sua conta ainda não possui uma lojinha cadastrada.';
+  if(data.length===1) await selectOwnedStore(data[0].store_id,true);
+}
+async function selectOwnedStore(id,initial=false){
+  if(!adminAccessToken||(!initial&&adminAuthOperation)||remoteBusy||adminOrderAction||onlineStoreBusy||inviteBusy||remoteStockPending()) {render();return;}
+  const store=ownedStores.find(s=>s.store_id===id);
+  if(!store||id===ACTIVE_STORE_ID){render();return;}
+  if(!initial)adminSessionGeneration++;
+  remoteRequest++; storeStatusRequest++; resetAdminOrders(); closeConfirm();
+  remoteProducts=[]; remoteStatus='loading'; remoteEditId=null; remoteMessage='';
+  familyInviteToken=''; inviteMessage=''; onlineStoreOpen=null; onlineStoreStatus='loading';
+  ACTIVE_STORE_ID=id;
+  STOCK_PENDING_KEY='evobrinque_stock_pending_v2_'+ADMIN_USER_ID+'_'+id;
+  STOCK_TRACE_KEY=STOCK_PENDING_KEY+'_trace';
+  accountNotice='Lojinha selecionada: '+store.store_name;
+  render(); await loadOnlineStoreStatus(); loadRemoteProducts(); loadAdminOrders();
+}
+
 // Estado da lojinha online, consultado no Supabase.
 let onlineStoreOpen = null;
 let onlineStoreStatus = 'loading';
@@ -592,7 +629,7 @@ async function loadOnlineStoreStatus({background = false} = {}) {
   const isCurrentSession = () =>
     request === storeStatusRequest && ((isGuest && guestGeneration === familyInviteGeneration && inviteValidationStatus === 'valid' && familyGuestEntered) || (!isGuest &&
       generation === adminSessionGeneration &&
-      Boolean(adminAccessToken)
+      Boolean(adminAccessToken) && Boolean(ACTIVE_STORE_ID)
     ));
 
   if (!isCurrentSession()) {
@@ -737,7 +774,7 @@ async function setOnlineStoreOpen(shouldOpen) {
 }
 
 async function confirmOnlineStoreChange(shouldOpen) {
-  if (!adminAccessToken || onlineStoreBusy) return;
+  if (!adminAccessToken || !ACTIVE_STORE_ID || onlineStoreBusy) return;
 
   const generation = adminSessionGeneration;
 
@@ -828,7 +865,7 @@ async function copyFamilyInvite() {
 
 
 async function generateFamilyInvite() {
-  if (!adminAccessToken || inviteBusy) return;
+  if (!adminAccessToken || !ACTIVE_STORE_ID || inviteBusy) return;
 
   const generation = adminSessionGeneration;
 
@@ -892,7 +929,7 @@ async function generateFamilyInvite() {
 // V1.7: administração de produtos compartilhados. Não altera pedidos ou produtos locais.
 let remoteEditId=null,remoteBusy=false,remoteMessage='';
 function remoteAdminHTML(){
- if(!adminAccessToken)return '<div class="card"><h2>☁️ Produtos compartilhados</h2><p class="muted">Entre como administrador acima para cadastrar e editar produtos online.</p></div>';
+ if(!adminAccessToken||!ACTIVE_STORE_ID)return '<div class="card"><h2>☁️ Produtos compartilhados</h2><p class="muted">Entre como administrador acima para cadastrar e editar produtos online.</p></div>';
  const list=remoteProducts.map(p=>`<div class="item"><div class="pic">📦</div><div class="grow"><b>${escapeHTML(p.name)}</b><small>${money(p.price)} · Estoque: ${p.stock}</small></div><button class="product-action" onclick="remoteStartEdit(${Number(p.id)})">Editar ›</button></div>`).join('');
  const editing=remoteProducts.find(p=>p.id===remoteEditId);
  return `<section class="card"><h2>☁️ Produtos compartilhados</h2><p class="muted">Esses produtos aparecem na vitrine de todos os aparelhos. ${ONLINE_ORDER_ENABLED?'Pedidos online habilitados.':'Envio de pedidos online temporariamente indisponível.'}</p><p id="remote-admin-message" class="note" role="status">${escapeHTML(remoteMessage||'As fotos ainda não são enviadas para o Supabase nesta etapa.')}</p>${remoteStatus==='loading'?'<p class="muted">Carregando produtos...</p>':remoteStatus==='error'?'<p class="inline-warn">Falha ao carregar produtos online. Não cadastre novamente antes de conferir.</p>':list||'<p class="muted">Nenhum produto ativo online.</p>'}<button class="button secondary" onclick="loadRemoteProducts()">🔄 Atualizar lista online</button><h2 style="margin-top:22px">${editing?'Editar produto online':'Novo produto online'}</h2><div class="field"><label for="remote-name">Nome</label><input id="remote-name" maxlength="80" value="${editing?escapeHTML(editing.name):''}" placeholder="Ex.: Suco de uva"></div><div class="field"><label for="remote-price">Preço de brincadeira (R$)</label><input id="remote-price" type="number" min="0" max="999999" step="0.01" value="${editing?editing.price:''}"></div>${editing?'':`<div class="field"><label for="remote-stock">Estoque</label><input id="remote-stock" type="number" min="0" max="999999" step="1" value="${editing?editing.stock:0}"></div>`}<button class="button" id="remote-save" onclick="remoteSave()" ${remoteBusy||remoteStockPending()?'disabled':''}>💾 ${editing?'Salvar alterações online':'Cadastrar online'}</button>${editing?'<button class="button secondary" onclick="remoteCancelEdit()">Cancelar edição</button>':''}${remoteStockHTML(editing)}<p class="tiny">O cadastro local abaixo não é alterado automaticamente.</p></section>`;
@@ -901,7 +938,7 @@ function remoteStartEdit(id){if(remoteBusy)return;remoteEditId=id;remoteMessage=
 function remoteCancelEdit(){if(remoteBusy)return;remoteEditId=null;remoteMessage='';render()}
 
 async function remoteSave() {
-  if (remoteBusy || !adminAccessToken || remoteStockPending()) return;
+  if (remoteBusy || !adminAccessToken || !ACTIVE_STORE_ID || remoteStockPending()) return;
 
   const generation = adminSessionGeneration;
 
@@ -951,7 +988,7 @@ async function remoteSave() {
 
   try {
     const url = SUPABASE_URL + '/rest/v1/products' +
-      (editing ? '?id=eq.' + encodeURIComponent(remoteEditId) : '');
+      (editing ? '?store_id=eq.'+encodeURIComponent(ACTIVE_STORE_ID)+'&id=eq.' + encodeURIComponent(remoteEditId) : '');
 
     const response = await fetch(url, {
       method: editing ? 'PATCH' : 'POST',
@@ -1025,8 +1062,7 @@ async function remoteSave() {
 
 
 // 692.6.61 — movimentações online independentes dos dados cadastrais.
-const STOCK_PENDING_KEY='evobrinque_stock_pending_v2_'+ADMIN_USER_ID+'_'+ACTIVE_STORE_ID;
-const STOCK_TRACE_KEY=STOCK_PENDING_KEY+'_trace';
+let STOCK_PENDING_KEY='', STOCK_TRACE_KEY='';
 function validStockOperation(op){
   if(!op||!['replenishment','correction'].includes(op.type)||!op.args||typeof op.args!=='object'||Array.isArray(op.args))return false;
   const a=op.args;
@@ -1042,6 +1078,7 @@ function traceStockOperation(stage,op,rpc,code=null){
   try{const old=JSON.parse(sessionStorage.getItem(STOCK_TRACE_KEY)||'[]');sessionStorage.setItem(STOCK_TRACE_KEY,JSON.stringify([...(Array.isArray(old)?old:[]),entry].slice(-30)));}catch(e){/* diagnóstico não interfere na operação */}
 }
 function remoteStockPending(){
+  if(!STOCK_PENDING_KEY)return null;
   try {const raw=sessionStorage.getItem(STOCK_PENDING_KEY);if(!raw)return null;const op=JSON.parse(raw);return validStockOperation(op)?op:{invalid:true};}
   catch(e){return {invalid:true};}
 }
@@ -1071,13 +1108,14 @@ function startRemoteStock(type){
   retryRemoteStock(operation);
 }
 async function retryRemoteStock(operation=null){
-  if(remoteBusy||!adminAccessToken||inviteTokenFromURL)return;
+  if(remoteBusy||!adminAccessToken||!ACTIVE_STORE_ID||inviteTokenFromURL)return;
   const pending=operation||remoteStockPending();
   if(!validStockOperation(pending))return alert('Movimentação pendente inválida. Peça ajuda ao responsável.');
   const saved=remoteStockPending();
   if(!validStockOperation(saved)||saved.type!==pending.type||Object.keys(saved.args).some(k=>saved.args[k]!==pending.args[k]))return alert('A movimentação original não corresponde aos dados guardados.');
   const rpc=pending.type==='replenishment'?'replenish_owned_product_stock':'correct_owned_product_stock';
-  const generation=adminSessionGeneration;
+  const pendingKey=STOCK_PENDING_KEY;
+    const generation=adminSessionGeneration;
   const current=()=>generation===adminSessionGeneration&&Boolean(adminAccessToken);
   remoteBusy=true;render();
   try{
@@ -1088,14 +1126,14 @@ async function retryRemoteStock(operation=null){
     if(!current())return;
     if(error){
       if(error.code==='P0001'&&['Estoque alterado. Atualize os dados antes de corrigir','Produto arquivado','Limite de estoque excedido','Dados de reposicao invalidos','Dados de correcao invalidos'].includes(error.message)){
-        sessionStorage.removeItem(STOCK_PENDING_KEY);
+        sessionStorage.removeItem(pendingKey);
         remoteMessage='Movimentação recusada. Confira o saldo atualizado e confirme uma nova operação, se necessário.';
         await loadRemoteProducts();return;
       }
       throw error;
     }
     if(!Number.isInteger(data)||data<0)throw new Error('Resposta inválida');
-    sessionStorage.removeItem(STOCK_PENDING_KEY);
+    sessionStorage.removeItem(pendingKey);
     remoteMessage='✅ Movimentação confirmada. Consultando saldo atual.';
     await loadRemoteProducts();
   }catch(e){traceStockOperation('sem_confirmacao',pending,rpc);if(current())remoteMessage='Movimentação sem confirmação. Use Recuperar movimentação; não inicie outra.';}
@@ -1178,7 +1216,7 @@ function onlineCartUnits() {
 }
 
   function addOnlineCart(productId) {
-   if (onlineOrderBusy || onlinePending || remoteStatus !== 'ready') return false;
+   if (!inviteTokenFromURL || onlineOrderBusy || onlinePending || remoteStatus !== 'ready') return false;
   if (onlineStoreStatus !== 'ready' || onlineStoreOpen !== true) {
     onlineCartNotice = 'A lojinha online está fechada ou indisponível.';
     return false;
@@ -1529,9 +1567,9 @@ function updateAdminOrdersUI(){
   if(page==='orders') {const el=document.getElementById('admin-orders-panel');if(el)el.innerHTML=adminOrdersContent();}
   if(page==='home'){const el=document.getElementById('orders-count');if(el){const n=adminOrdersCount();el.textContent=n;el.hidden=!n;}}
 }
-function adminOrdersCount(){return orders.filter(o=>o.status==='Novos').length+(!inviteTokenFromURL&&adminAccessToken&&adminOrdersStatus==='ready'?adminOrders.filter(o=>o.status==='pending').length:0);}
+function adminOrdersCount(){return (adminAccessToken?0:orders.filter(o=>o.status==='Novos').length)+(!inviteTokenFromURL&&adminAccessToken&&adminOrdersStatus==='ready'?adminOrders.filter(o=>o.status==='pending').length:0);}
 async function loadAdminOrders(){
-  if(inviteTokenFromURL||!adminAccessToken||adminOrdersBusy||adminOrderAction)return;
+  if(inviteTokenFromURL||!adminAccessToken||!ACTIVE_STORE_ID||adminOrdersBusy||adminOrderAction)return;
   const request=++adminOrdersRequest,generation=adminSessionGeneration;
   const current=()=>request===adminOrdersRequest&&generation===adminSessionGeneration&&Boolean(adminAccessToken)&&!inviteTokenFromURL;
   adminOrdersBusy=true;
@@ -1569,7 +1607,7 @@ function adminOrderButtons(o){
   return `<button class="button" ${disabled} onclick="confirmAdminOrderAction(${id},'${target}')">${target==='preparing'?'Iniciar preparação':'Confirmar entrega'}</button><button class="button danger" ${disabled} onclick="confirmAdminOrderAction(${id},'cancelled')">Cancelar pedido</button>`;
 }
 function confirmAdminOrderAction(id,target){
-  if(inviteTokenFromURL||!adminAccessToken||adminOrdersBusy||adminOrderAction||adminOrdersStatus!=='ready')return;
+  if(inviteTokenFromURL||!adminAccessToken||!ACTIVE_STORE_ID||adminOrdersBusy||adminOrderAction||adminOrdersStatus!=='ready')return;
   const o=adminOrders.find(o=>Number(o.id)===id);
   if(!o||!adminOrderTransitionAllowed(o.status,target))return;
   const generation=adminSessionGeneration, expected=o.status;
@@ -1614,7 +1652,7 @@ function selectAdminOrdersTab(t){if(!Object.hasOwn(adminOrderLabels,t))return;ad
 function adminOrdersHTML(){return '<section class="card" id="admin-orders-panel">'+adminOrdersContent()+'</section>';}
 function adminOrdersContent(){
   const heading='<h2>☁️ Pedidos online</h2>'+(adminAccessToken&&!inviteTokenFromURL&&adminOrderNotice?'<p class="note" role="status">'+escapeHTML(adminOrderNotice)+'</p>':'');
-  if(inviteTokenFromURL||!adminAccessToken)return heading+'<p class="muted">Entre como administrador para consultar pedidos online.</p><button class="button secondary" onclick="go(\'products\')">Acessar administração</button>';
+  if(inviteTokenFromURL||!adminAccessToken||!ACTIVE_STORE_ID)return heading+'<p class="muted">Entre como administrador para consultar pedidos online.</p><button class="button secondary" onclick="go(\'products\')">Acessar administração</button>';
   const refresh='<button class="button secondary" onclick="loadAdminOrders()" '+(adminOrdersBusy||adminOrderAction?'disabled':'')+'>'+(adminOrdersBusy?'Atualizando...':'🔄 Atualizar pedidos')+'</button>';
   if(adminOrdersStatus==='loading'||adminOrdersStatus==='unauthorized')return heading+'<p class="muted">Consultando pedidos online...</p>'+refresh;
   if(adminOrdersStatus==='error')return heading+'<p class="inline-warn" role="alert">Não foi possível consultar os pedidos. Confira a conexão e o acesso administrativo.</p>'+refresh;
@@ -1633,6 +1671,7 @@ function go(p){
    if (p === 'online-checkout' && !onlineCanCheckout()) return;
   if (p === "online-checkout") { onlineOrderNotice = ""; onlineOrderReceipt = null; }
   if (inviteTokenFromURL && (!familyGuestEntered || !['preview','cart','online-checkout'].includes(p))) return;
+  if(adminAccessToken && ['form','edit','checkout','order-success','order-detail','sales','shop'].includes(p)) return;
   page=p;
   render();
   window.scrollTo(0,0);
@@ -1731,10 +1770,10 @@ function render(){
   }
   syncCart();
   let html = '';
-if(page==='home')html=`<div class="home-screen"><section class="card hero"><div class="art">🏪 🧸 🚗 ⚽</div><h1>Olá, Mimizinha!</h1><p>Vamos cuidar da sua lojinha?</p></section><section class="card status"><div><b>${shopName}</b><div class="muted">${onlineStoreStatus === 'ready'
+if(page==='home')html=`<div class="home-screen"><section class="card hero"><div class="art">🏪 🧸 🚗 ⚽</div><h1>${adminAccessToken?'Olá, responsável!':'Olá!'}</h1><p>Vamos cuidar da sua lojinha?</p></section><section class="card status"><div><b>${escapeHTML(adminAccessToken?(ownedStores.find(s=>s.store_id===ACTIVE_STORE_ID)?.store_name||'Nenhuma lojinha selecionada'):'EVOBRINQUE')}</b><div class="muted">${onlineStoreStatus === 'ready'
   ? (onlineStoreOpen ? '🟢 Loja online aberta' : '🔴 Loja online fechada')
-  : '🟡 Entre em Produtos para verificar o estado online'}</div></div></section><section class="grid"><button class="tile" onclick="go('products')"><span class="emoji">📦</span>Produtos</button><button class="tile" onclick="go('orders')"><span class="count" id="orders-count" ${adminOrdersCount()?'':'hidden'}>${adminOrdersCount()}</span><span class="emoji">📋</span>Pedidos</button><button class="tile" onclick="go('sales')"><span class="emoji">📊</span>Minhas vendas</button><button class="tile" onclick="go('shop')"><span class="emoji">🏪</span>Minha lojinha</button></section><button class="button secondary" onclick="go('preview')">👀 Ver minha loja</button></div>`;
-if(page==='products')html=header('Meus produtos')+adminPanelHTML()+remoteAdminHTML()+`<div class="card"><h2>📱 Produtos deste aparelho</h2><input placeholder="🔎 Buscar produto" aria-label="Buscar produto" oninput="filterProducts(this.value)"><p id="feedback" class="note" hidden></p><div id="product-list">${productRows(products)}</div><button class="button" onclick="showAdd()">＋ Adicionar produto</button><p class="tiny">Produtos cadastrados: ${products.length}/100. Salvos apenas neste navegador.</p></div>`;
+  : '🟡 Entre em Produtos para verificar o estado online'}</div></div></section><section class="grid"><button class="tile" onclick="go('products')"><span class="emoji">📦</span>Produtos</button><button class="tile" onclick="go('orders')"><span class="count" id="orders-count" ${adminOrdersCount()?'':'hidden'}>${adminOrdersCount()}</span><span class="emoji">📋</span>Pedidos</button><button class="tile" ${adminAccessToken?'disabled':''} onclick="go('sales')"><span class="emoji">📊</span>Minhas vendas</button><button class="tile" ${adminAccessToken?'disabled':''} onclick="go('shop')"><span class="emoji">🏪</span>Minha lojinha</button></section><button class="button secondary" onclick="go('preview')">👀 Ver minha loja</button></div>`;
+if(page==='products')html=header('Meus produtos')+adminPanelHTML()+remoteAdminHTML()+(adminAccessToken?'':`<div class="card"><h2>📱 Produtos deste aparelho</h2><input placeholder="🔎 Buscar produto" aria-label="Buscar produto" oninput="filterProducts(this.value)"><p id="feedback" class="note" hidden></p><div id="product-list">${productRows(products)}</div><button class="button" onclick="showAdd()">＋ Adicionar produto</button><p class="tiny">Produtos cadastrados: ${products.length}/100. Salvos apenas neste navegador.</p></div>`);
 if(page==='form'||page==='edit'){
  const p=page==='edit'?products.find(x=>x.id===editId):null;
  if(page==='edit'&&!p){go('products');return}
@@ -1772,11 +1811,11 @@ if(page==='online-checkout'){
 
 if(page==='checkout')html=header('Confirmar pedido')+`<section class="card"><h2>🛒 Quase lá!</h2><p class="muted">Informe seu apelido para identificar o pedido de brincadeira.</p><div class="field"><label for="buyer-name">Seu apelido</label><input id="buyer-name" maxlength="35" placeholder="Ex.: Papai, Vovó, Tia Ana"></div><p id="checkout-error" class="inline-warn" aria-live="polite"></p><div class="cart-total"><span>Total</span><span>${money(cartTotal())}</span></div><button class="button" onclick="confirmOrder()">Confirmar pedido de brincadeira</button><button class="button secondary" onclick="go('cart')">← Voltar ao carrinho</button><p class="tiny">Nenhum pagamento real.</p></section>`;
 if(page==='order-success')html=header('Pedido confirmado')+`<section class="card hero"><div class="art">🎉🛒</div><h2>Pedido enviado!</h2><p>A Mimizinha já pode preparar os produtos.</p><button class="button" onclick="viewOrder(activeOrderId)">Ver meu pedido</button><button class="button secondary" onclick="go('home')">Voltar ao início</button></section>`;
-if(page==='orders')html=header('Meus pedidos')+adminOrdersHTML()+`<h2>📱 Pedidos deste aparelho</h2>`+localOrdersHTML();
+if(page==='orders')html=header('Meus pedidos')+adminOrdersHTML()+(adminAccessToken?'':`<h2>📱 Pedidos deste aparelho</h2>`+localOrdersHTML());
 if(page==='order-detail')html=orderDetail();
 if(page==='sales'){const delivered=orders.filter(o=>o.status==='Entregues'),units=delivered.reduce((a,o)=>a+o.items.reduce((b,l)=>b+l.qty,0),0),total=delivered.reduce((a,o)=>a+o.total,0);html=header('Minhas vendas')+`<div class="card"><div class="statrow"><div class="stat"><strong>${delivered.length}</strong><small>Pedidos entregues</small></div><div class="stat"><strong>${units}</strong><small>Produtos vendidos</small></div><div class="stat"><strong>${money(total)}</strong><small>Dinheiro de brincadeira</small></div></div><h2 style="margin-top:24px">Histórico</h2>${delivered.map(o=>`<div class="order-entry"><b>🎉 ${escapeHTML(o.buyer)}</b><small>${o.items.reduce((a,l)=>a+l.qty,0)} unidades · ${money(o.total)}</small><button class="button secondary" onclick="viewOrder('${o.id}')">Ver pedido</button></div>`).join('')||'<p class="muted">As vendas aparecem aqui quando os pedidos forem entregues.</p>'}<p class="tiny">Valores fictícios.</p></div>`}
 if(page==='shop')html=header('Minha lojinha')+`<div class="card"><label for="shopname">Nome da loja</label><input id="shopname" maxlength="40" value="${shopName.replaceAll('"','&quot;')}" oninput="shopName=this.value"><h2 style="margin-top:20px">Cor principal</h2><div class="swatches">${['#1684ed','#ed579d','#18b76b','#ffbd2e','#9459e9','#f16c37'].map(c=>`<button class="swatch ${c===color?'selected':''}" style="background:${c}" aria-label="Escolher cor" onclick="color='${c}';render()"></button>`).join('')}</div><h2 style="margin-top:20px">Símbolo</h2><div class="swatches">${['🧸','🚀','⚽','⭐','🎮','🌈'].map(s=>`<button class="swatch ${s===symbol?'selected':''}" style="width:49px;height:49px;font-size:23px" onclick="symbol='${s}';render()">${s}</button>`).join('')}</div><button class="button" onclick="go('home')">Salvar alterações</button></div>`;
-if(page==='preview'){syncCart();html=header('Minha vitrine')+`<section class="card hero"><div class="art">${symbol} 🏪</div><h2>${escapeHTML(inviteTokenFromURL && invitedStore ? invitedStore.store_name : shopName)}</h2><p>
+if(page==='preview'){syncCart();html=header('Minha vitrine')+`<section class="card hero"><div class="art">${symbol} 🏪</div><h2>${escapeHTML(inviteTokenFromURL && invitedStore ? invitedStore.store_name : (ownedStores.find(s=>s.store_id===ACTIVE_STORE_ID)?.store_name||'Minha vitrine'))}</h2><p>
 ${inviteTokenFromURL
   ? (onlineStoreStatus === 'ready'
       ? (onlineStoreOpen ? '🟢 Lojinha online aberta' : '🔴 Lojinha online fechada')
@@ -1786,8 +1825,8 @@ ${inviteTokenFromURL
     ? (onlineStoreOpen ? '🟢 Lojinha online aberta' : '🔴 Lojinha online fechada')
     : '🟡 Estado da lojinha online indisponível')}
 
-</p>${inviteTokenFromURL && familyGuestEntered ? '<p>Olá, '+escapeHTML(familyGuestName)+'!</p><button class="button secondary" style="width:auto;margin:8px auto 0;padding:8px 14px;font-size:14px" onclick="confirmFamilySwitch()">Trocar usuário</button>' : ''}</section><div class="cart-top" style="margin:14px 0"><h2>Produtos da lojinha</h2><button class="button secondary" onclick="go('cart')">🛒 Carrinho (${onlineCartUnits()})</button></div><p id="feedback" class="note" hidden></p><div id="remote-products" class="shop-grid">${remotePanelHTML()}</div>${true ? '' : '<p class="remote-caption" style="margin-top:18px">📱 Produtos deste aparelho · Compras de teste locais</p>'}${inviteTokenFromURL ? '' : `<div class="shop-grid">${''}</div>`}${!inviteTokenFromURL && cartUnits()?`<button class="button cart-floating" onclick="go('cart')">🛒 Ver carrinho · ${cartUnits()} ${cartUnits()===1?'item':'itens'} · ${money(cartTotal())}</button>`:''}<p class="tiny">Produtos sincronizados na lojinha. ${ONLINE_ORDER_ENABLED?'Pedidos online habilitados.':'Envio de pedidos online temporariamente indisponível.'}</p>`}
-if(page==='cart')html=inviteTokenFromURL?onlineCartView():(onlineCartUnits()>0?onlineCartView():cartView());
+</p>${inviteTokenFromURL && familyGuestEntered ? '<p>Olá, '+escapeHTML(familyGuestName)+'!</p><button class="button secondary" style="width:auto;margin:8px auto 0;padding:8px 14px;font-size:14px" onclick="confirmFamilySwitch()">Trocar usuário</button>' : ''}</section><div class="cart-top" style="margin:14px 0"><h2>Produtos da lojinha</h2><button class="button secondary" onclick="go('cart')">🛒 Carrinho (${onlineCartUnits()})</button></div><p id="feedback" class="note" hidden></p><div id="remote-products" class="shop-grid">${remotePanelHTML()}</div>${true ? '' : '<p class="remote-caption" style="margin-top:18px">📱 Produtos deste aparelho · Compras de teste locais</p>'}${inviteTokenFromURL ? '' : `<div class="shop-grid">${''}</div>`}${!inviteTokenFromURL && !adminAccessToken && cartUnits()?`<button class="button cart-floating" onclick="go('cart')">🛒 Ver carrinho · ${cartUnits()} ${cartUnits()===1?'item':'itens'} · ${money(cartTotal())}</button>`:''}<p class="tiny">Produtos sincronizados na lojinha. ${ONLINE_ORDER_ENABLED?'Pedidos online habilitados.':'Envio de pedidos online temporariamente indisponível.'}</p>`}
+if(page==='cart')html=adminAccessToken&&!inviteTokenFromURL?header('Meu carrinho')+'<div class="card">Use um convite familiar para montar um pedido.</div>':inviteTokenFromURL?onlineCartView():(onlineCartUnits()>0?onlineCartView():cartView());
 root.classList.toggle('shopping-theme',['preview','cart','checkout','order-success'].includes(page));
 root.style.setProperty('--shop-accent',color);
 root.style.setProperty('--shop-text',color==='#ffbd2e'?'#153178':'#ffffff');
@@ -1961,9 +2000,17 @@ async function validateFamilyInvite() {
   }
 }
 
+const authCallback=(()=>{
+  const h=new URLSearchParams(location.hash.slice(1));
+  if(!['access_token','refresh_token','error','error_code','type'].some(k=>h.has(k)))return null;
+  const result={type:h.get('type'),access:h.get('access_token'),refresh:h.get('refresh_token')};
+  history.replaceState(null,'',location.pathname+location.search);
+  return result;
+})();
 render();
 
 if (inviteTokenFromURL) {
+  if(authCallback){authCallback.access=null;authCallback.refresh=null;}
   validateFamilyInvite();
   setInterval(validateFamilyInvite, 30000);
   document.addEventListener('visibilitychange', () => {
