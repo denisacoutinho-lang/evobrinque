@@ -308,6 +308,10 @@ let adminAuthOperation = null;
 function updateAdminAuthControls() {
   const login = document.getElementById('admin-submit');
   const logout = document.getElementById('admin-logout');
+  const storeSelector = document.getElementById('owned-store');
+  if (storeSelector) {
+    storeSelector.disabled = Boolean(adminAuthOperation || remoteBusy || adminOrderAction || onlineStoreBusy || inviteBusy);
+  }
   if (login) {
     login.disabled = Boolean(adminAuthOperation);
     login.textContent = adminAuthOperation ? 'Aguarde, verificando acesso...' : 'Entrar como administrador';
