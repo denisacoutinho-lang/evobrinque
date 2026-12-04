@@ -586,6 +586,20 @@ async function restoreAdminSession() {
 }
 
 let ACTIVE_STORE_ID = null;
+// Preferência local por conta; nunca concede acesso a uma lojinha.
+function lastOwnedStoreKey(){return 'evobrinque_last_owned_store_v1_'+ADMIN_USER_ID;}
+function readLastOwnedStore(){
+  if(!ADMIN_USER_ID)return null;
+  try{
+    const raw=localStorage.getItem(lastOwnedStoreKey());
+    const id=Number(raw);
+    return Number.isSafeInteger(id)&&id>0?id:null;
+  }catch{return null;}
+}
+function rememberOwnedStore(id){
+  if(!ADMIN_USER_ID)return;
+  try{localStorage.setItem(lastOwnedStoreKey(),String(id));}catch{}
+}
 async function loadOwnedStores(){
   const generation=adminSessionGeneration;
   const client=initializeSupabaseClient();
@@ -596,7 +610,11 @@ async function loadOwnedStores(){
   }
   ownedStores=data;
   accountNotice=data.length?'Selecione sua lojinha.':'Sua conta ainda não possui uma lojinha cadastrada.';
-  if(data.length===1) await selectOwnedStore(data[0].store_id,true);
+  const remembered=readLastOwnedStore();
+  const restored=data.find(s=>s.store_id===remembered);
+  if(restored) await selectOwnedStore(restored.store_id,true);
+  else if(data.length===1) await selectOwnedStore(data[0].store_id,true);
+  else if(remembered!==null){try{localStorage.removeItem(lastOwnedStoreKey());}catch{}}
 }
 async function selectOwnedStore(id,initial=false){
   if(!adminAccessToken||(!initial&&adminAuthOperation)||remoteBusy||adminOrderAction||onlineStoreBusy||inviteBusy||remoteStockPending()) {render();return;}
@@ -607,6 +625,7 @@ async function selectOwnedStore(id,initial=false){
   remoteProducts=[]; remoteStatus='loading'; remoteEditId=null; remoteMessage='';
   familyInviteToken=''; inviteMessage=''; onlineStoreOpen=null; onlineStoreStatus='loading';
   ACTIVE_STORE_ID=id;
+  rememberOwnedStore(id);
   STOCK_PENDING_KEY='evobrinque_stock_pending_v2_'+ADMIN_USER_ID+'_'+id;
   STOCK_TRACE_KEY=STOCK_PENDING_KEY+'_trace';
   accountNotice='Lojinha selecionada: '+store.store_name;
@@ -929,7 +948,7 @@ async function generateFamilyInvite() {
 // V1.7: administração de produtos compartilhados. Não altera pedidos ou produtos locais.
 let remoteEditId=null,remoteBusy=false,remoteMessage='';
 function remoteAdminHTML(){
- if(!adminAccessToken||!ACTIVE_STORE_ID)return '<div class="card"><h2>☁️ Produtos compartilhados</h2><p class="muted">Entre como administrador acima para cadastrar e editar produtos online.</p></div>';
+ if(!adminAccessToken||!ACTIVE_STORE_ID)return '<div class="card"><h2>☁️ Produtos compartilhados</h2><p class="muted">'+escapeHTML(adminAccessToken?(ownedStores.length?'Selecione sua lojinha acima para cadastrar e editar produtos online.':accountNotice||'Nenhuma lojinha disponível.'):'Entre como administrador acima para cadastrar e editar produtos online.')+'</p></div>';
  const list=remoteProducts.map(p=>`<div class="item"><div class="pic">📦</div><div class="grow"><b>${escapeHTML(p.name)}</b><small>${money(p.price)} · Estoque: ${p.stock}</small></div><button class="product-action" onclick="remoteStartEdit(${Number(p.id)})">Editar ›</button></div>`).join('');
  const editing=remoteProducts.find(p=>p.id===remoteEditId);
  return `<section class="card"><h2>☁️ Produtos compartilhados</h2><p class="muted">Esses produtos aparecem na vitrine de todos os aparelhos. ${ONLINE_ORDER_ENABLED?'Pedidos online habilitados.':'Envio de pedidos online temporariamente indisponível.'}</p><p id="remote-admin-message" class="note" role="status">${escapeHTML(remoteMessage||'As fotos ainda não são enviadas para o Supabase nesta etapa.')}</p>${remoteStatus==='loading'?'<p class="muted">Carregando produtos...</p>':remoteStatus==='error'?'<p class="inline-warn">Falha ao carregar produtos online. Não cadastre novamente antes de conferir.</p>':list||'<p class="muted">Nenhum produto ativo online.</p>'}<button class="button secondary" onclick="loadRemoteProducts()">🔄 Atualizar lista online</button><h2 style="margin-top:22px">${editing?'Editar produto online':'Novo produto online'}</h2><div class="field"><label for="remote-name">Nome</label><input id="remote-name" maxlength="80" value="${editing?escapeHTML(editing.name):''}" placeholder="Ex.: Suco de uva"></div><div class="field"><label for="remote-price">Preço de brincadeira (R$)</label><input id="remote-price" type="number" min="0" max="999999" step="0.01" value="${editing?editing.price:''}"></div>${editing?'':`<div class="field"><label for="remote-stock">Estoque</label><input id="remote-stock" type="number" min="0" max="999999" step="1" value="${editing?editing.stock:0}"></div>`}<button class="button" id="remote-save" onclick="remoteSave()" ${remoteBusy||remoteStockPending()?'disabled':''}>💾 ${editing?'Salvar alterações online':'Cadastrar online'}</button>${editing?'<button class="button secondary" onclick="remoteCancelEdit()">Cancelar edição</button>':''}${remoteStockHTML(editing)}<p class="tiny">O cadastro local abaixo não é alterado automaticamente.</p></section>`;
@@ -1652,7 +1671,7 @@ function selectAdminOrdersTab(t){if(!Object.hasOwn(adminOrderLabels,t))return;ad
 function adminOrdersHTML(){return '<section class="card" id="admin-orders-panel">'+adminOrdersContent()+'</section>';}
 function adminOrdersContent(){
   const heading='<h2>☁️ Pedidos online</h2>'+(adminAccessToken&&!inviteTokenFromURL&&adminOrderNotice?'<p class="note" role="status">'+escapeHTML(adminOrderNotice)+'</p>':'');
-  if(inviteTokenFromURL||!adminAccessToken||!ACTIVE_STORE_ID)return heading+'<p class="muted">Entre como administrador para consultar pedidos online.</p><button class="button secondary" onclick="go(\'products\')">Acessar administração</button>';
+  if(inviteTokenFromURL||!adminAccessToken||!ACTIVE_STORE_ID)return heading+'<p class="muted">'+escapeHTML(adminAccessToken&&!inviteTokenFromURL?(ownedStores.length?'Selecione sua lojinha para consultar pedidos online.':accountNotice||'Nenhuma lojinha disponível.'):'Entre como administrador para consultar pedidos online.')+'</p><button class="button secondary" onclick="go(\'products\')">Acessar administração</button>';
   const refresh='<button class="button secondary" onclick="loadAdminOrders()" '+(adminOrdersBusy||adminOrderAction?'disabled':'')+'>'+(adminOrdersBusy?'Atualizando...':'🔄 Atualizar pedidos')+'</button>';
   if(adminOrdersStatus==='loading'||adminOrdersStatus==='unauthorized')return heading+'<p class="muted">Consultando pedidos online...</p>'+refresh;
   if(adminOrdersStatus==='error')return heading+'<p class="inline-warn" role="alert">Não foi possível consultar os pedidos. Confira a conexão e o acesso administrativo.</p>'+refresh;
