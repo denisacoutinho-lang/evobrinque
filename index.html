@@ -619,6 +619,16 @@ async function loadOwnedStores(){
 async function selectOwnedStore(id,initial=false){
   if(!adminAccessToken||(!initial&&adminAuthOperation)||remoteBusy||adminOrderAction||onlineStoreBusy||inviteBusy||remoteStockPending()) {render();return;}
   const store=ownedStores.find(s=>s.store_id===id);
+  if(id===0&&!initial){
+    adminSessionGeneration++;
+    remoteRequest++; storeStatusRequest++; resetAdminOrders(); closeConfirm();
+    ACTIVE_STORE_ID=null; STOCK_PENDING_KEY=''; STOCK_TRACE_KEY='';
+    remoteProducts=[]; remoteStatus='unauthorized'; remoteEditId=null; remoteMessage='';
+    familyInviteToken=''; inviteMessage=''; onlineStoreOpen=null; onlineStoreStatus='unauthorized';
+    try{localStorage.removeItem(lastOwnedStoreKey());}catch{}
+    accountNotice='Selecione sua lojinha.';
+    render(); return;
+  }
   if(!store||id===ACTIVE_STORE_ID){render();return;}
   if(!initial)adminSessionGeneration++;
   remoteRequest++; storeStatusRequest++; resetAdminOrders(); closeConfirm();
