@@ -1,3 +1,4 @@
+
 let responsibleRegistrationBusy = false;
 
 async function openResponsibleRegistration() {
@@ -71,7 +72,7 @@ async function openResponsibleRegistration() {
 
     if (!isCurrent()) return;
 
-       if (complete === true) {
+    if (complete === true) {
       const refreshed = await refreshRegistrationAccess();
 
       if (!isCurrent()) return;
@@ -258,7 +259,7 @@ async function openResponsibleRegistration() {
           throw new Error('Cadastro ainda incompleto.');
         }
 
-                const refreshed = await refreshRegistrationAccess();
+        const refreshed = await refreshRegistrationAccess();
 
         modal.close();
 
