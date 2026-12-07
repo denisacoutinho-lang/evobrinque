@@ -306,6 +306,7 @@ let ADMIN_USER_ID=null, ownedStores=[], accountNotice='';
 let adminAccessToken=null,adminEmail='';
 // Uma operação administrativa de autenticação por vez, nesta página.
 let adminAuthOperation = null;
+let responsibleRegistrationComplete = null;
 function updateAdminAuthControls() {
   const login = document.getElementById('admin-submit');
   const logout = document.getElementById('admin-logout');
@@ -332,7 +333,9 @@ if(adminAccessToken)return `<section class="card admin-login">
 <h2>🔐 Acesso administrativo</h2>
 <p class="admin-ok">✅ Conectado${adminEmail?' como '+escapeHTML(adminEmail):''}.</p>
 <p class="muted">${escapeHTML(accountNotice)}</p>
-<button class="button secondary" type="button" onclick="openResponsibleRegistration()" ${adminAuthOperation ? 'disabled' : ''}>👤 Completar cadastro do responsável</button>
+${responsibleRegistrationComplete===true
+  ? '<p class="admin-ok">✅ Cadastro do responsável completo</p>'
+  : '<button class="button secondary" type="button" id="responsible-registration-button" onclick="openResponsibleRegistration()">👤 Completar cadastro do responsável</button>'}
 ${ownedStores.length?`<label for="owned-store">Sua lojinha</label><select id="owned-store" onchange="selectOwnedStore(Number(this.value))" ${adminAuthOperation||remoteBusy||adminOrderAction||onlineStoreBusy||inviteBusy?'disabled':''}><option value="">Selecione</option>${ownedStores.map(s=>`<option value="${s.store_id}" ${s.store_id===ACTIVE_STORE_ID?'selected':''}>${escapeHTML(s.store_name)}</option>`).join('')}</select>`:''}
 ${ACTIVE_STORE_ID ? `
 <div class="note" role="status">
@@ -613,8 +616,28 @@ function rememberOwnedStore(id){
 }
 async function loadOwnedStores(){
   const generation=adminSessionGeneration;
-  const client=initializeSupabaseClient();
-  const {data,error}=await client.rpc('get_owned_stores').abortSignal(AbortSignal.timeout(10000));
+ const client=initializeSupabaseClient();
+responsibleRegistrationComplete=null;
+
+const {data:complete,error:registrationError}=await client.rpc('is_responsible_registration_complete').abortSignal(AbortSignal.timeout(10000));
+
+if(generation!==adminSessionGeneration||!adminAccessToken)return;
+
+if(registrationError||typeof complete!=='boolean'){
+  accountNotice='Não foi possível verificar seu cadastro. Tente novamente.';
+  ownedStores=[];
+  return;
+}
+
+responsibleRegistrationComplete=complete;
+
+if(!complete){
+  accountNotice='Complete seu cadastro para administrar suas lojinhas.';
+  ownedStores=[];
+  return;
+}
+
+const {data,error}=await client.rpc('get_owned_stores').abortSignal(AbortSignal.timeout(10000));
   if(generation!==adminSessionGeneration||!adminAccessToken)return;
   if(error||!Array.isArray(data)||data.some(s=>!Number.isSafeInteger(s.store_id)||s.store_id<1||typeof s.store_name!=='string'||typeof s.is_open!=='boolean')){
     accountNotice='Não foi possível consultar suas lojinhas. Saia e entre novamente.'; ownedStores=[]; return;
