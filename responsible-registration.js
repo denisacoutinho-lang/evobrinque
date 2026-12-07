@@ -20,6 +20,22 @@ async function openResponsibleRegistration() {
     ADMIN_USER_ID === userId &&
     Boolean(adminAccessToken);
 
+  async function refreshRegistrationAccess() {
+    try {
+      if (!isCurrent()) return false;
+
+      await loadOwnedStores();
+
+      if (!isCurrent()) return false;
+
+      render();
+
+      return responsibleRegistrationComplete === true;
+    } catch {
+      return false;
+    }
+  }
+
   const headers = {
     apikey: SUPABASE_PUBLISHABLE_KEY,
     Authorization: 'Bearer ' + token,
@@ -55,8 +71,15 @@ async function openResponsibleRegistration() {
 
     if (!isCurrent()) return;
 
-    if (complete === true) {
-      alert('Seu cadastro já está completo!');
+       if (complete === true) {
+      const refreshed = await refreshRegistrationAccess();
+
+      if (!isCurrent()) return;
+
+      alert(refreshed
+        ? 'Seu cadastro já está completo!'
+        : 'Seu cadastro está completo. Atualize a página para liberar o acesso.');
+
       return;
     }
 
@@ -235,8 +258,15 @@ async function openResponsibleRegistration() {
           throw new Error('Cadastro ainda incompleto.');
         }
 
+                const refreshed = await refreshRegistrationAccess();
+
         modal.close();
-        alert('Cadastro do responsável concluído com sucesso!');
+
+        if (!isCurrent()) return;
+
+        alert(refreshed
+          ? 'Cadastro do responsável concluído com sucesso!'
+          : 'Cadastro concluído com sucesso. Atualize a página para liberar o acesso.');
 
       } catch (e) {
         error.textContent =
