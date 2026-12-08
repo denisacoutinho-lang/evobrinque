@@ -98,6 +98,7 @@
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2"></script>
 <script src="responsible-registration.js"></script>
+<script src="responsible-signup.js"></script>
 </head><body><main class="app"><div class="brand">🛒 Evo<span>brinque</span></div><div class="tag">BRINCAR · APRENDER · CRESCER</div><div id="view"></div><div class="foot">Protótipo local · Pedidos de brincadeira · Sem compras reais</div></main>
 <script>
 // V1.5.3: chave publicável; nunca colocar chave secreta neste arquivo.
@@ -309,6 +310,8 @@ let adminAuthOperation = null;
 let responsibleRegistrationComplete = null;
 function updateAdminAuthControls() {
   const login = document.getElementById('admin-submit');
+  const signup = document.getElementById('admin-signup');
+  if (signup) signup.disabled = Boolean(adminAuthOperation);
   const logout = document.getElementById('admin-logout');
   const storeSelector = document.getElementById('owned-store');
   if (storeSelector) {
@@ -363,7 +366,9 @@ ${familyInviteToken ? '<button class="button secondary" onclick="copyFamilyInvit
 <button class="button secondary" id="admin-logout" onclick="adminLogout()" ${adminAuthOperation ? 'disabled' : ''}>${adminAuthOperation === 'logout' ? 'Encerrando sessão...' : 'Sair da conta'}</button>
 
 </section>`;
- return `<section class="card admin-login"><h2>🔐 Acesso administrativo</h2><p class="muted">Entre com a conta administrativa já criada no Supabase. Os produtos locais continuam funcionando normalmente.</p><form onsubmit="adminLogin(event)"><div class="field"><label for="admin-email">E-mail</label><input id="admin-email" type="email" autocomplete="username" required maxlength="254" placeholder="E-mail da conta administrativa"></div><div class="field"><label for="admin-password">Senha</label><input id="admin-password" type="password" autocomplete="current-password" required placeholder="Senha da conta administrativa"></div><p class="admin-error" id="admin-error" role="alert">${escapeHTML(accountNotice)}</p><button class="button" id="admin-submit" type="submit" ${adminAuthOperation ? 'disabled' : ''}>${adminAuthOperation ? 'Aguarde, verificando acesso...' : 'Entrar como administrador'}</button></form><p class="tiny">A senha não é salva neste aparelho.</p>
+ return `<section class="card admin-login"><h2>🔐 Acesso administrativo</h2><p class="muted">Entre com sua conta de responsável ou crie uma nova. Os produtos locais continuam funcionando normalmente.</p><form onsubmit="adminLogin(event)"><div class="field"><label for="admin-email">E-mail</label><input id="admin-email" type="email" autocomplete="username" required maxlength="254" placeholder="E-mail da conta administrativa"></div><div class="field"><label for="admin-password">Senha</label><input id="admin-password" type="password" autocomplete="current-password" required placeholder="Senha da conta administrativa"></div><p class="admin-error" id="admin-error" role="alert">${escapeHTML(accountNotice)}</p><button class="button" id="admin-submit" type="submit" ${adminAuthOperation ? 'disabled' : ''}>${adminAuthOperation ? 'Aguarde, verificando acesso...' : 'Entrar como administrador'}</button></form>
+<button class="button secondary" id="admin-signup" type="button" onclick="openResponsibleSignup()" ${adminAuthOperation ? 'disabled' : ''}>👤 Criar conta do responsável</button>
+<p class="tiny">A senha não é salva neste aparelho.</p>
 <p class="tiny">
 <a href="legal/termos-de-uso-v0.1.html" target="_blank" rel="noopener noreferrer">Termos de Uso</a>
  ·
