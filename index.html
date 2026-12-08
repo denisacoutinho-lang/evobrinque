@@ -540,7 +540,7 @@ async function restoreAdminSession() {
     const client = initializeSupabaseClient();
 
     if(authCallback){
-      if(authCallback.type==='magiclink' && authCallback.access && authCallback.refresh){
+      if(['magiclink','signup'].includes(authCallback.type) && authCallback.access && authCallback.refresh){
         const credentials={access_token:authCallback.access,refresh_token:authCallback.refresh}; authCallback.access=null; authCallback.refresh=null;
         const {error:callbackError}=await client.auth.setSession(credentials);
         if(callbackError) throw new Error('Link inválido ou expirado.');
@@ -575,6 +575,8 @@ async function restoreAdminSession() {
     ADMIN_USER_ID=userData.user.id;
     adminAccessToken = currentData.session.access_token;
     adminEmail = userData.user.email || '';
+
+    if(authCallback?.type==='signup') page='products';
 
     await loadOwnedStores();
 
