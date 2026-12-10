@@ -6,7 +6,7 @@
 <style>
 :root{--blue:#1859c9;--navy:#153178;--green:#0dbb68;--bg:#f3f8ff;--pink:#f96aab;--shadow:0 6px 22px #24447818}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--navy);font-family:system-ui,-apple-system,Segoe UI,sans-serif}.app{max-width:520px;min-height:100dvh;margin:auto;background:linear-gradient(#e4f5ff,#fff 300px);padding:18px 16px 30px}.brand{font-size:29px;font-weight:1000;letter-spacing:-1px;text-align:center;color:#1379df;text-shadow:1px 2px #fff}.brand span{color:#f05c6d}.tag{text-align:center;font-size:10px;font-weight:800;letter-spacing:2px;color:#647aa8}.top{display:flex;align-items:center;gap:10px;margin:18px 0}.back{border:0;background:white;border-radius:14px;padding:10px 13px;color:var(--navy);font-size:20px;box-shadow:var(--shadow)}h1{font-size:25px;margin:10px 0}h2{font-size:19px;margin:0 0 10px}.card{background:white;border-radius:22px;padding:18px;box-shadow:var(--shadow);margin:14px 0}.hero{background:linear-gradient(115deg,#e9f5ff,#fff5dc);text-align:center}.hero .art{font-size:62px;line-height:1.4}.hero p{margin:8px 0;color:#61739a}.status{display:flex;align-items:center;justify-content:space-between;gap:10px}.status button{border:0;border-radius:999px;background:#d8f9e8;color:#087945;padding:10px 14px;font-weight:800}.status button.closed{background:#ffe6e8;color:#ab2d41}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.tile{border:0;border-radius:20px;min-height:134px;padding:15px 8px;background:#e6f1ff;color:var(--navy);font-weight:900;font-size:16px;box-shadow:var(--shadow);position:relative}.tile:nth-child(2){background:#fff0f7}.tile:nth-child(3){background:#e9faee}.tile:nth-child(4){background:#f3ebff}.emoji{display:block;font-size:40px;margin-bottom:8px}.count{position:absolute;top:8px;right:10px;background:#f3426c;color:#fff;border-radius:999px;padding:3px 8px;font-size:12px}.button{border:0;border-radius:16px;background:var(--green);color:white;font-weight:900;padding:14px 18px;font-size:16px;width:100%;margin-top:10px}.secondary{background:#e8f1ff;color:var(--blue)}.muted{color:#64769c;font-size:13px}.item{display:flex;align-items:center;gap:12px;padding:13px 0;border-bottom:1px solid #e8edf5}.item:last-child{border-bottom:0}.pic{font-size:36px;background:#eff6ff;border-radius:14px;padding:10px}.grow{flex:1}.item b{display:block}.item small{color:#63769a}.tabs{display:flex;gap:6px}.tab{flex:1;border:0;background:#eaf1fa;border-radius:12px;padding:11px 5px;color:var(--navy);font-weight:800;font-size:12px}.tab.active{background:var(--blue);color:white}.statrow{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.stat{background:#f0f7ff;border-radius:16px;padding:12px 5px;text-align:center}.stat strong{display:block;font-size:20px}.stat small{font-size:11px;color:#61739a}.swatches{display:flex;gap:8px;flex-wrap:wrap}.swatch{height:35px;width:35px;border-radius:50%;border:3px solid white;box-shadow:0 0 0 1px #d4dfef}.swatch.selected{outline:3px solid #123e91}input{width:100%;border:2px solid #dce6f5;border-radius:12px;padding:12px;font:inherit;color:var(--navy)}label{display:block;font-weight:800;margin-bottom:6px}.foot{text-align:center;color:#8393b0;font-size:12px;margin-top:26px}.hide{display:none}.tiny{font-size:12px;color:#6d7e9d}
 /* V1.1: tela inicial compacta, sem rolagem na maioria dos celulares */
-.app:has(.home-screen){padding-top:10px;padding-bottom:8px;min-height:100dvh;display:flex;flex-direction:column}a
+.app:has(.home-screen){padding-top:10px;padding-bottom:8px;min-height:100dvh;display:flex;flex-direction:column}
 .app:has(.home-screen) .brand{font-size:clamp(21px,6vw,27px);line-height:1.1}
 .app:has(.home-screen) .tag{font-size:9px;letter-spacing:1.5px}
 .home-screen{display:flex;flex-direction:column;gap:10px;flex:1;margin-top:10px}
@@ -150,6 +150,7 @@ function initializeSupabaseClient() {
       remoteStatus = 'unauthorized';
 
       if (ownedStoreSettingsDialog?.open) ownedStoreSettingsDialog.close();
+      if (childProfilesDialog?.open) childProfilesDialog.close();
       closeConfirm();
       render();
       return;
@@ -323,6 +324,8 @@ function updateAdminAuthControls() {
   }
   const settingsButton = document.getElementById('owned-store-settings-button');
   if (settingsButton) settingsButton.disabled = !canEditOwnedStoreSettings();
+  const childButton = document.getElementById('owned-child-profiles-button');
+  if (childButton) childButton.disabled = !canManageChildProfiles();
   const homeSettings = document.getElementById('home-store-settings');
   if (homeSettings && adminAccessToken) homeSettings.disabled = !canEditOwnedStoreSettings();
   const storeSelector = document.getElementById('owned-store');
@@ -363,6 +366,7 @@ ${ACTIVE_STORE_ID ? `
   onclick="openOwnedStoreSettings()" ${canEditOwnedStoreSettings()?'':'disabled'}>
   🎨 Personalizar lojinha
 </button>
+<button class="button secondary" id="owned-child-profiles-button" type="button" onclick="openOwnedChildProfiles()" ${canManageChildProfiles()?'':'disabled'}>👤 Perfis infantis</button>
 <div class="note" role="status">
   <b>🏪 Estado da lojinha online:</b>
   ${onlineStoreStatus === 'ready'
@@ -1060,6 +1064,213 @@ async function openOwnedStoreSettings() {
       if (context.current()) alert('Não foi possível abrir a personalização.');
     }
   }
+}
+
+// 695.7.9 - Perfis infantis, somente na area do responsavel.
+let childProfilesDialog=null;
+function canManageChildProfiles(){
+  return canEditOwnedStoreSettings() && !childProfilesDialog;
+}
+function openOwnedChildProfiles(){
+  if(!canManageChildProfiles())return;
+  const context=ownedStoreContext();
+  adminAuthOperation='child-profiles';
+  updateAdminAuthControls();
+  const modal=document.createElement('dialog');
+  childProfilesDialog=modal;
+  modal.className='card';
+  modal.style.cssText='width:calc(100% - 32px);max-width:460px;max-height:90dvh;overflow:auto;border:0;color:#153178;margin:auto';
+  modal.setAttribute('aria-labelledby','child-title');
+  modal.innerHTML=`
+    <h2 id="child-title">👤 Perfis infantis</h2>
+    <p class="muted" id="child-store-name"></p>
+    <p class="note">Use um apelido. A criança entra com o PIN, em um aparelho autorizado, sem a senha do responsável.</p>
+    <p id="child-message" class="note" role="status" aria-live="polite">Consultando perfis...</p>
+    <button type="button" class="button secondary" id="child-refresh">🔄 Atualizar perfis</button>
+    <div id="child-existing" hidden style="margin-top:18px">
+      <label for="child-select">Perfil infantil</label>
+      <select id="child-select" style="width:100%;padding:12px;border:2px solid #dce5f0;border-radius:12px"></select>
+      <p id="child-state" class="muted"></p>
+      <button class="button secondary" type="button" id="child-authorize">🔗 Autorizar novo aparelho</button>
+      <div id="child-link-area" hidden>
+        <p class="note">Compartilhe somente com o aparelho da criança. Informe o PIN separadamente. Se compartilhar um aparelho com a criança, use perfis de navegador separados.</p>
+        <label for="child-link">Link de autorização</label>
+        <input id="child-link" type="password" readonly autocomplete="off">
+        <button class="button secondary" type="button" id="child-copy">📋 Copiar link infantil</button>
+      </div>
+      <p class="tiny">Até 5 autorizações ativas por perfil, válidas por 90 dias.</p>
+      <h3>Dispositivos autorizados</h3>
+      <div id="child-devices"></div>
+      <details id="child-reset-details" style="margin:15px 0">
+        <summary style="font-weight:800;cursor:pointer">🔑 Redefinir PIN e desbloquear</summary>
+        <form id="child-reset-form">
+          <div class="field"><label for="child-new-pin">Novo PIN</label><input id="child-new-pin" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" minlength="6" autocomplete="new-password" required></div>
+          <div class="field"><label for="child-new-pin-confirm">Confirmar novo PIN</label><input id="child-new-pin-confirm" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" minlength="6" autocomplete="new-password" required></div>
+          <button class="button secondary" type="submit">Salvar novo PIN</button>
+        </form>
+      </details>
+      <button type="button" class="button secondary" id="child-toggle"></button>
+    </div>
+    <h3 style="margin-top:22px">Criar perfil infantil</h3>
+    <form id="child-create-form">
+      <div class="field"><label for="child-name">Nome ou apelido</label><input id="child-name" maxlength="35" autocomplete="off" required></div>
+      <div class="field"><label for="child-pin">PIN de 6 números</label><input id="child-pin" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" minlength="6" autocomplete="new-password" required></div>
+      <div class="field"><label for="child-pin-confirm">Confirmar PIN</label><input id="child-pin-confirm" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" minlength="6" autocomplete="new-password" required></div>
+      <button class="button" type="submit">Criar perfil infantil</button>
+    </form>
+    <button class="button secondary" type="button" id="child-close">Fechar</button>`;
+  const e=id=>modal.querySelector('#'+id);
+  let profiles=[], devices=[], selectedId='', busy=false, closed=false, loaded=false;
+  const uuid=v=>typeof v==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(v);
+  const current=()=>!closed&&childProfilesDialog===modal&&modal.open&&context.current()&&responsibleRegistrationComplete===true&&adminAuthOperation==='child-profiles';
+  const selected=()=>profiles.find(p=>p.child_id===selectedId);
+  const status=(msg,error=false)=>{e('child-message').textContent=msg;e('child-message').className=error?'admin-error':'note';};
+  function clearLink(){e('child-link').value='';e('child-link').type='password';e('child-link-area').hidden=true;}
+  function clearPins(){for(const id of ['child-pin','child-pin-confirm','child-new-pin','child-new-pin-confirm'])e(id).value='';}
+  function finish(){
+    if(closed)return;
+    closed=true;clearPins();clearLink();modal.remove();
+    if(childProfilesDialog===modal)childProfilesDialog=null;
+    if(adminAuthOperation==='child-profiles')finishAdminAuthOperation();
+  }
+  function controls(){
+    modal.querySelectorAll('button,input,select').forEach(x=>x.disabled=busy);
+    e('child-authorize').disabled=busy||!loaded||!selected()?.is_active;
+    e('child-copy').disabled=busy||!e('child-link').value;
+    e('child-reset-form').querySelectorAll('input,button').forEach(x=>x.disabled=busy||!loaded||!selected());
+    e('child-toggle').disabled=busy||!loaded||!selected();
+    e('child-create-form').querySelectorAll('input,button').forEach(x=>x.disabled=busy||!loaded);
+  }
+  async function rpc(name,args){
+    if(!current())throw new Error('stale');
+    const client=initializeSupabaseClient();
+    const {data:sessionData,error:sessionError}=await client.auth.getSession();
+    if(!current()||sessionError||sessionData.session?.user?.id!==context.userId||!sessionData.session?.access_token)throw new Error('stale');
+    const {data,error}=await client.rpc(name,args).abortSignal(AbortSignal.timeout(15000));
+    if(!current())throw new Error('stale');
+    if(error)throw error;
+    return data;
+  }
+  function drawDevices(){
+    const box=e('child-devices');box.replaceChildren();
+    if(!devices.length){const p=document.createElement('p');p.className='muted';p.textContent='Nenhum dispositivo autorizado.';box.appendChild(p);}
+    for(const d of devices){
+      const row=document.createElement('div');row.className='note';row.style.margin='8px 0';
+      const b=document.createElement('b');
+      const active=!d.revoked_at&&Date.parse(d.expires_at)>Date.now();
+      b.textContent=active?'🟢 Autorizado':d.revoked_at?'🔴 Revogado':'⚪ Expirado';
+      const p=document.createElement('p');p.className='tiny';p.textContent='Criado em '+new Date(d.created_at).toLocaleString('pt-BR')+' · Válido até '+new Date(d.expires_at).toLocaleString('pt-BR');
+      row.append(b,p);
+      if(active){const button=document.createElement('button');button.type='button';button.className='button secondary';button.textContent='Revogar dispositivo';
+        button.addEventListener('click',()=>{
+          if(busy||!current()||!loaded||!confirm('Revogar este dispositivo? A sessão infantil será encerrada.'))return;
+          perform(async()=>{
+            if(await rpc('revoke_owned_child_device',{p_device_id:d.device_id})!==true)throw new Error('unconfirmed');
+            clearLink();await loadDevices();status('Dispositivo revogado.');
+          },{mutating:true});
+        });row.appendChild(button);}
+      box.appendChild(row);
+    }
+  }
+  async function loadDevices(){
+    const profile=selected();
+    devices=[];drawDevices();
+    if(!profile)return;
+    const rows=await rpc('get_owned_child_devices',{p_child_id:profile.child_id});
+    if(!Array.isArray(rows)||rows.some(d=>!uuid(d.device_id)||!Number.isFinite(Date.parse(d.created_at))||!Number.isFinite(Date.parse(d.expires_at))))throw new Error('unconfirmed');
+    devices=rows;drawDevices();
+  }
+  async function loadProfiles(prefer=selectedId){
+    loaded=false;
+    const rows=await rpc('get_owned_child_profiles',{p_store_id:context.id});
+    if(!Array.isArray(rows)||rows.some(p=>!uuid(p.child_id)||typeof p.display_name!=='string'||typeof p.is_active!=='boolean'))throw new Error('unconfirmed');
+    profiles=rows;selectedId=profiles.some(p=>p.child_id===prefer)?prefer:(profiles[0]?.child_id||'');
+    e('child-select').replaceChildren();
+    for(const p of profiles){const option=document.createElement('option');option.value=p.child_id;option.textContent=p.display_name+(p.is_active?'':' (desativado)');e('child-select').appendChild(option);}
+    e('child-select').value=selectedId;
+    e('child-existing').hidden=!selected();
+    drawProfile();
+    await loadDevices();
+    loaded=true;
+  }
+  function drawProfile(){
+    const p=selected();
+    e('child-state').textContent=p?(p.is_active?'🟢 Perfil ativo':'🔴 Perfil desativado'):'';
+    e('child-toggle').textContent=p?.is_active?'🔒 Desativar perfil':'🔓 Reativar perfil';
+  }
+  async function perform(task,{mutating=false}={}){
+    if(busy||!current())return;
+    busy=true;controls();status('Aguarde...');
+    try{await task();}
+    catch(error){
+      if(!current()){if(modal.open)modal.close();return;}
+      if(mutating){
+        clearPins();
+        try{await loadProfiles();}catch{loaded=false;}
+        status('Não foi possível confirmar a operação. Consulte a lista atualizada antes de repetir.',true);
+      }else status('Não foi possível consultar os perfis ou dispositivos. Atualize e tente novamente.',true);
+    }finally{busy=false;if(current())controls();}
+  }
+  function validPin(pin,confirmPin){
+    return /^[0-9]{6}$/.test(pin)&&pin===confirmPin&&!['123456','654321','012345'].includes(pin)&&pin!==pin[0].repeat(6);
+  }
+  modal.addEventListener('close',finish,{once:true});
+  modal.addEventListener('cancel',event=>{if(busy)event.preventDefault();});
+  e('child-close').addEventListener('click',()=>{if(!busy)modal.close();});
+  e('child-store-name').textContent='Lojinha: '+(ownedStores.find(s=>s.store_id===context.id)?.store_name||'selecionada');
+  e('child-refresh').addEventListener('click',()=>perform(async()=>{clearLink();await loadProfiles();status('Perfis atualizados.');}));
+  e('child-select').addEventListener('change',()=>perform(async()=>{
+    selectedId=e('child-select').value;clearLink();clearPins();drawProfile();await loadDevices();status('Perfil selecionado.');
+  }));
+  e('child-create-form').addEventListener('submit',event=>{
+    event.preventDefault();if(!current()||busy||!loaded)return;
+    const name=e('child-name').value.trim(),pin=e('child-pin').value;
+    if(!name||[...name].length>35||!validPin(pin,e('child-pin-confirm').value)){status('Confira o apelido e os dois PINs de seis números. Evite sequências simples e números repetidos.',true);return;}
+    clearPins();
+    perform(async()=>{
+      const id=await rpc('create_owned_child_profile',{p_store_id:context.id,p_display_name:name,p_pin:pin});
+      if(!uuid(id))throw new Error('unconfirmed');
+      e('child-name').value='';clearLink();await loadProfiles(id);status('Perfil infantil criado com sucesso!');
+    },{mutating:true});
+  });
+  e('child-authorize').addEventListener('click',()=>perform(async()=>{
+    const p=selected();if(!p?.is_active)return;
+    clearLink();
+    const rows=await rpc('authorize_owned_child_device',{p_child_id:p.child_id});
+    if(!Array.isArray(rows)||rows.length!==1||!uuid(rows[0].device_id)||!(/^[a-f0-9]{64}$/).test(rows[0].device_key)||!Number.isFinite(Date.parse(rows[0].expires_at)))throw new Error('unconfirmed');
+    e('child-link').value='https://denisacoutinho-lang.github.io/evobrinque/infantil.html#device='+rows[0].device_key;
+    e('child-link-area').hidden=false;
+    try{await loadDevices();status('Autorização criada. Copie o link e informe o PIN separadamente.');}
+    catch{status('Autorização criada. Copie o link antes de fechar. A lista de dispositivos não pôde ser atualizada.');}
+  },{mutating:true}));
+  e('child-copy').addEventListener('click',async()=>{
+    if(busy||!current()||!e('child-link').value)return;
+    try{await navigator.clipboard.writeText(e('child-link').value);if(current())status('Link infantil copiado.');}
+    catch{if(current()){e('child-link').type='text';e('child-link').focus();e('child-link').select();status('Selecione e copie o link manualmente. Não compartilhe imagens com o link visível.');}}
+  });
+  e('child-reset-form').addEventListener('submit',event=>{
+    event.preventDefault();if(!current()||busy||!selected())return;
+    const pin=e('child-new-pin').value;
+    if(!validPin(pin,e('child-new-pin-confirm').value)){status('Confira os dois PINs de seis números. Evite sequências simples.',true);return;}
+    const id=selectedId;clearPins();
+    perform(async()=>{
+      if(await rpc('reset_owned_child_pin',{p_child_id:id,p_new_pin:pin})!==true)throw new Error('unconfirmed');
+      e('child-reset-details').open=false;status('PIN redefinido. As sessões anteriores foram encerradas.');
+    },{mutating:true});
+  });
+  e('child-toggle').addEventListener('click',()=>{
+    const p=selected();if(!p||busy||!current())return;
+    const next=!p.is_active;
+    if(!confirm(next?'Reativar o perfil? Será necessário autorizar um novo aparelho.':'Desativar o perfil e revogar todos os aparelhos?'))return;
+    perform(async()=>{
+      if(await rpc('set_owned_child_profile_active',{p_child_id:p.child_id,p_is_active:next})!==true)throw new Error('unconfirmed');
+      clearLink();await loadProfiles(p.child_id);status(next?'Perfil reativado. Autorize um novo aparelho.':'Perfil desativado e dispositivos revogados.');
+    },{mutating:true});
+  });
+  try{
+    document.body.appendChild(modal);modal.showModal();controls();
+    perform(async()=>{await loadProfiles();status(profiles.length?'Selecione um perfil ou crie outro.':'Nenhum perfil infantil. Crie o primeiro abaixo.');});
+  }catch{finish();if(context.current())alert('Não foi possível abrir os perfis infantis.');}
 }
 
 async function selectOwnedStore(id,initial=false){
