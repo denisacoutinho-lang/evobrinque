@@ -308,11 +308,16 @@ let adminAccessToken=null,adminEmail='';
 // Uma operação administrativa de autenticação por vez, nesta página.
 let adminAuthOperation = null;
 let responsibleRegistrationComplete = null;
+let ownedStoreCreationOpen = false;
 function updateAdminAuthControls() {
   const login = document.getElementById('admin-submit');
   const signup = document.getElementById('admin-signup');
   if (signup) signup.disabled = Boolean(adminAuthOperation);
   const logout = document.getElementById('admin-logout');
+  const createStore = document.getElementById('create-owned-store');
+  if (createStore) {
+    createStore.disabled = Boolean(adminAuthOperation || remoteBusy || adminOrderAction || onlineStoreBusy || inviteBusy);
+  }
   const storeSelector = document.getElementById('owned-store');
   if (storeSelector) {
     storeSelector.disabled = Boolean(adminAuthOperation || remoteBusy || adminOrderAction || onlineStoreBusy || inviteBusy);
@@ -340,6 +345,12 @@ ${responsibleRegistrationComplete===true
   ? '<p class="admin-ok">✅ Cadastro do responsável completo</p>'
   : '<button class="button secondary" type="button" id="responsible-registration-button" onclick="openResponsibleRegistration()">👤 Completar cadastro do responsável</button>'}
 ${ownedStores.length?`<label for="owned-store">Sua lojinha</label><select id="owned-store" onchange="selectOwnedStore(Number(this.value))" ${adminAuthOperation||remoteBusy||adminOrderAction||onlineStoreBusy||inviteBusy?'disabled':''}><option value="">Selecione</option>${ownedStores.map(s=>`<option value="${s.store_id}" ${s.store_id===ACTIVE_STORE_ID?'selected':''}>${escapeHTML(s.store_name)}</option>`).join('')}</select>`:''}
+${responsibleRegistrationComplete===true ?
+  `<button class="button secondary" id="create-owned-store" type="button"
+    onclick="openOwnedStoreCreation()"
+    ${adminAuthOperation||remoteBusy||adminOrderAction||onlineStoreBusy||inviteBusy?'disabled':''}>
+    ＋ ${ownedStores.length?'Criar nova lojinha':'Criar minha primeira lojinha'}
+  </button>` : ''}
 ${ACTIVE_STORE_ID ? `
 <div class="note" role="status">
   <b>🏪 Estado da lojinha online:</b>
@@ -657,6 +668,158 @@ const {data,error}=await client.rpc('get_owned_stores').abortSignal(AbortSignal.
   else if(data.length===1) await selectOwnedStore(data[0].store_id,true);
   else if(remembered!==null){try{localStorage.removeItem(lastOwnedStoreKey());}catch{}}
 }
+// 695.4.4 — Criação de lojinhas vinculadas ao responsável autenticado.
+function openOwnedStoreCreation() {
+  if (
+    inviteTokenFromURL || !adminAccessToken || !ADMIN_USER_ID ||
+    responsibleRegistrationComplete !== true || adminAuthOperation ||
+    ownedStoreCreationOpen || remoteBusy || adminOrderAction ||
+    onlineStoreBusy || inviteBusy
+  ) return;
+
+  const userId = ADMIN_USER_ID;
+  const generation = adminSessionGeneration;
+  const isCurrent = () =>
+    Boolean(adminAccessToken) &&
+    ADMIN_USER_ID === userId &&
+    adminSessionGeneration === generation &&
+    !inviteTokenFromURL;
+
+  const modal = document.createElement('dialog');
+  modal.className = 'card';
+  modal.style.cssText =
+    'width:calc(100% - 32px);max-width:440px;max-height:90dvh;overflow:auto;border:0;color:#153178;margin:auto';
+  modal.setAttribute('aria-labelledby', 'create-store-title');
+  modal.innerHTML = `
+    <h2 id="create-store-title">🏪 Criar lojinha</h2>
+    <p class="muted">Escolha um nome para sua lojinha de brincadeira.</p>
+    <form id="create-store-form">
+      <div class="field">
+        <label for="create-store-name">Nome da lojinha</label>
+        <input id="create-store-name" required maxlength="60"
+          placeholder="Ex.: Lojinha das brincadeiras" autocomplete="off">
+      </div>
+      <p class="note">Sua lojinha começará fechada. Você poderá cadastrar produtos antes de abrir para os familiares.</p>
+      <p class="tiny">Até 10 lojinhas ativas por conta.</p>
+      <p id="create-store-error" class="admin-error" role="alert"></p>
+      <button class="button" id="create-store-save" type="submit">Criar lojinha</button>
+      <button class="button secondary" id="create-store-cancel" type="button">Cancelar</button>
+    </form>`;
+
+  const form = modal.querySelector('#create-store-form');
+  const name = modal.querySelector('#create-store-name');
+  const error = modal.querySelector('#create-store-error');
+  const save = modal.querySelector('#create-store-save');
+  const cancel = modal.querySelector('#create-store-cancel');
+  let saving = false;
+
+  modal.addEventListener('close', () => {
+    modal.remove();
+    ownedStoreCreationOpen = false;
+  }, { once: true });
+  modal.addEventListener('cancel', event => {
+    if (saving) event.preventDefault();
+  });
+  cancel.addEventListener('click', () => {
+    if (!saving) modal.close();
+  });
+
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (saving || adminAuthOperation) return;
+    if (!isCurrent() || responsibleRegistrationComplete !== true) {
+      modal.close();
+      return;
+    }
+    const storeName = name.value.trim();
+    if (!storeName || [...storeName].length > 60) {
+      error.textContent = 'Informe um nome de até 60 caracteres.';
+      return;
+    }
+
+    saving = true;
+    adminAuthOperation = 'create-store';
+    save.disabled = true;
+    cancel.disabled = true;
+    name.disabled = true;
+    save.textContent = 'Criando lojinha...';
+    error.textContent = '';
+    updateAdminAuthControls();
+
+    try {
+      const client = initializeSupabaseClient();
+      const {data: storeId, error: createError} = await client
+        .rpc('create_owned_store', {p_store_name: storeName})
+        .abortSignal(AbortSignal.timeout(15000));
+
+      if (!isCurrent()) { modal.close(); return; }
+      if (createError) {
+        if (createError.message === 'Limite de lojinhas ativas atingido') {
+          error.textContent = 'Você atingiu o limite de 10 lojinhas ativas.';
+          return;
+        }
+        throw createError;
+      }
+      if (!Number.isSafeInteger(storeId) || storeId < 1) {
+        throw new Error('Identificador de lojinha inválido.');
+      }
+
+      // Reconsulta a lista autenticada, sem apagar a seleção existente em caso de falha.
+      const {data: stores, error: listError} = await client
+        .rpc('get_owned_stores')
+        .abortSignal(AbortSignal.timeout(10000));
+
+      if (!isCurrent()) { modal.close(); return; }
+      if (listError || !Array.isArray(stores) ||
+          stores.some(s => !s || !Number.isSafeInteger(s.store_id) ||
+            s.store_id < 1 || typeof s.store_name !== 'string' ||
+            typeof s.is_open !== 'boolean') ||
+          !stores.some(s => s.store_id === storeId)) {
+        throw new Error('Não foi possível confirmar a lista de lojinhas.');
+      }
+
+      ownedStores = stores;
+      const selected = stores.find(s => s.store_id === ACTIVE_STORE_ID);
+      if (selected) {
+        // Preserva a lojinha que já estava em uso.
+        accountNotice = 'Lojinha selecionada: ' + selected.store_name;
+      } else {
+        accountNotice = 'Selecione sua lojinha.';
+        // A primeira lojinha fica selecionada automaticamente.
+        await selectOwnedStore(storeId, true);
+      }
+      if (!isCurrent()) { modal.close(); return; }
+
+      modal.close();
+      render();
+      alert('Lojinha disponível na sua conta!');
+
+    } catch (e) {
+      if (!isCurrent()) { modal.close(); return; }
+      error.textContent =
+        'Não foi possível confirmar a criação. Tente novamente com o mesmo nome.';
+    } finally {
+      saving = false;
+      if (adminAuthOperation === 'create-store') finishAdminAuthOperation();
+      name.disabled = false;
+      save.disabled = false;
+      cancel.disabled = false;
+      save.textContent = 'Criar lojinha';
+    }
+  });
+
+  document.body.appendChild(modal);
+  ownedStoreCreationOpen = true;
+  try {
+    modal.showModal();
+    name.focus();
+  } catch {
+    modal.remove();
+    ownedStoreCreationOpen = false;
+    alert('Não foi possível abrir o cadastro da lojinha.');
+  }
+}
+
 async function selectOwnedStore(id,initial=false){
   if(!adminAccessToken||(!initial&&adminAuthOperation)||remoteBusy||adminOrderAction||onlineStoreBusy||inviteBusy||remoteStockPending()) {render();return;}
   const store=ownedStores.find(s=>s.store_id===id);
