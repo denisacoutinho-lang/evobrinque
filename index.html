@@ -2133,7 +2133,7 @@ function adminOrdersContent(){
 let page='home',tab='Novos',opened=true,shopName='Mercadinho da Mimizinha',color='#1684ed',symbol='🧸';
 const money=v=>Number(v).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const root=document.getElementById('view');
-const header=name=>`<div class="top"><button class="back" onclick="go('${inviteTokenFromURL ? 'preview' : 'home'}')" aria-label="Voltar">←</button><h1>${name}</h1></div>`;
+const header=name=>`<div class="top">${inviteTokenFromURL && page==='preview'?'':`<button class="back" onclick="go('${inviteTokenFromURL ? 'preview' : 'home'}')" aria-label="Voltar">←</button>`}<h1>${name}</h1></div>`;
 function go(p){
    if (onlineOrderBusy || remoteBusy || adminOrderAction) return;
    if (p === 'online-checkout' && !onlineCanCheckout()) return;
