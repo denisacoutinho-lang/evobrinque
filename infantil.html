@@ -33,6 +33,27 @@ button:disabled{background:#dbe2ec;color:#657592;cursor:not-allowed}
 .hero{background:linear-gradient(120deg,#e7f4ff,#fff5db);border-top:4px solid var(--accent);text-align:center;padding:25px 16px}
 .symbol{font-size:44px;margin:0 0 8px}
 .foot{text-align:center;font-size:11px;color:#64769c;margin:24px 0}
+
+.hero{padding:20px 16px}.symbol{font-size:38px}.hero p{margin:7px 0}
+button{min-height:48px}button.accent{background:var(--accent);color:#101b30}
+button.danger{background:#fff0f1;color:#a32446}
+button.small{width:auto;padding:10px 14px;margin:0;min-height:42px;border-radius:12px}
+.row{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.row h2{margin:0}.subtle{font-size:13px;color:#64769c}
+.product{border:1px solid #e3edf7;background:#f8fbff;border-radius:16px;padding:12px;margin:9px 0}
+.product-name{font-size:16px;font-weight:850;overflow-wrap:anywhere}
+.product p{margin:5px 0;font-size:13px}.product .row>div{min-width:0}
+.product.archived{background:#f6f7f9}.section-title{margin:20px 0 6px;font-size:17px}
+form.details input{font-size:16px;letter-spacing:normal;text-align:left;padding:12px}
+form.details label{margin-top:12px}.stockbox{background:#f2f7ff;padding:14px;border-radius:16px;margin:14px 0}
+.stockbox h3{font-size:16px;margin:0 0 8px}.stockbox p{margin:6px 0}
+#product-stock-value{font-size:22px;font-weight:900;margin:5px 0}
+#archive-summary{font-weight:800;cursor:pointer;margin-top:14px}
+.note.success{background:#ddf7e8;color:#08683c}
+.empty{padding:12px;background:#f2f7ff;border-radius:12px}
+.actions{display:grid;grid-template-columns:1fr 1fr;gap:10px}.actions button{font-size:14px}
+@media(max-width:360px){main{padding:16px 10px}.card{padding:15px}.actions{grid-template-columns:1fr}}
+
 [hidden]{display:none!important}
 </style>
 </head>
@@ -58,11 +79,77 @@ button:disabled{background:#dbe2ec;color:#657592;cursor:not-allowed}
 <p id="welcome"></p>
 <p id="shop-state"></p>
 </div>
-<div class="card">
-<h2>Minha lojinha</h2>
-<p>Seu acesso infantil está pronto. As ferramentas de produtos e pedidos serão disponibilizadas nas próximas etapas.</p>
-<button class="secondary" id="logout" type="button">Sair da lojinha</button>
+
+<div class="card" id="action-message" hidden>
+<p id="action-notice" class="note" role="status" aria-live="polite" hidden></p>
+<div id="pending-panel" hidden>
+<p>Não conseguimos confirmar a operação. Tente confirmar a mesma solicitação; não inicie outra movimentação até receber o resultado.</p>
+<button id="retry-action" type="button">Confirmar operação novamente</button>
 </div>
+</div>
+
+<section id="home-panel" class="card">
+<h2>Minha lojinha</h2>
+<button id="store-toggle" type="button" class="accent" data-work></button>
+<button id="products-open" type="button" class="secondary" data-work>📦 Meus produtos</button>
+<p class="note">🛒 Os pedidos de brincadeira serão disponibilizados na próxima etapa.</p>
+</section>
+
+<section id="products-panel" class="card" hidden>
+<div class="row"><h2>📦 Meus produtos</h2><button id="products-back" class="small secondary" data-work type="button">← Voltar</button></div>
+<p>Altere os produtos da sua lojinha e acompanhe o estoque.</p>
+<div class="actions">
+<button id="new-product" type="button" data-work>＋ Novo produto</button>
+<button id="refresh-products" type="button" class="secondary" data-work>🔄 Atualizar</button>
+</div>
+<p id="products-loading" class="note" hidden>Carregando produtos...</p>
+<div id="products-data" hidden>
+<h3 class="section-title" id="active-heading">Produtos ativos</h3>
+<div id="active-products"></div>
+<details id="archived-details">
+<summary id="archive-summary">📁 Produtos arquivados</summary>
+<div id="archived-products"></div>
+</details>
+</div>
+</section>
+
+<section id="editor-panel" class="card" hidden>
+<div class="row"><h2 id="editor-heading"></h2><button id="editor-back" class="small secondary" data-work type="button">← Voltar</button></div>
+<form id="product-form" class="details">
+<label for="product-name">Nome do produto</label>
+<input id="product-name" type="text" maxlength="80" required data-work>
+<label for="product-price">Preço de brincadeira (R$)</label>
+<input id="product-price" type="text" inputmode="decimal" maxlength="12" placeholder="Ex.: 5,00" required data-work>
+<div id="initial-stock-field" hidden>
+<label for="product-initial-stock">Estoque inicial</label>
+<input id="product-initial-stock" type="text" inputmode="numeric" maxlength="6" data-work>
+</div>
+<button id="product-save" type="submit" data-work>💾 Salvar produto</button>
+</form>
+<div id="stock-management" hidden>
+<div class="stockbox">
+<p>Estoque atual</p>
+<div id="product-stock-value"></div>
+<p>Para mudar o estoque, use uma das opções abaixo.</p>
+</div>
+<form id="replenish-form" class="details stockbox">
+<h3>📦 Repor estoque</h3>
+<p>Quantas unidades chegaram? Vamos somar ao estoque atual.</p>
+<label for="replenish-qty">Quantidade recebida</label>
+<input id="replenish-qty" type="text" inputmode="numeric" maxlength="6" required data-work>
+<button type="submit" data-work>Adicionar ao estoque</button>
+</form>
+<form id="correct-form" class="details stockbox">
+<h3>✏️ Corrigir estoque</h3>
+<p>Conte as unidades e informe o total que existe agora.</p>
+<label for="correct-qty">Novo total de unidades</label>
+<input id="correct-qty" type="text" inputmode="numeric" maxlength="6" required data-work>
+<button class="secondary" type="submit" data-work>Confirmar novo total</button>
+</form>
+<button id="archive-product" type="button" class="danger" data-work>📁 Arquivar produto</button>
+</div>
+</section>
+<button class="secondary" id="logout" type="button">Sair da lojinha</button>
 </section>
 <section id="checking" class="card" hidden>
 <h2>Verificando acesso...</h2>
@@ -82,74 +169,293 @@ const colors=['#1684ed','#ed579d','#18b76b','#ffbd2e','#9459e9','#f16c37'];
 const icons=['🧸','🚀','⚽','⭐','🎮','🌈'];
 const el=id=>document.getElementById(id);
 const isToken=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
+const validId=n=>Number.isSafeInteger(n)&&n>0;
+const int=n=>Number.isSafeInteger(n)&&n>=0;
+const fmt=new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'});
+const money=n=>fmt.format(n);
 function storedDevice(){
   try{const v=localStorage.getItem(DEVICE_STORAGE);return isToken(v)?v:null;}catch{return null;}
 }
 let deviceKey=receivedDeviceKey||storedDevice();
-let sessionToken=null, sessionExpiry=0, busy=false, checking=false, epoch=0;
+let sessionToken=null, sessionExpiry=0, epoch=0, busy=false, checking=false, actionBusy=false;
+let shop=null, products=[], productsReady=false, view='home', editor=null, pending=null;
+let actionText='', actionKind='';
+
 function notice(text,error=false){
   el('entry-notice').textContent=text;
   el('entry-notice').className='note'+(error?' error':'');
   el('entry-notice').hidden=!text;
 }
+function showAction(text='',kind=''){
+  actionText=text;actionKind=kind;renderNotice();
+}
+function renderNotice(){
+  el('action-notice').textContent=actionText;
+  el('action-notice').className='note'+(actionKind?' '+actionKind:'');
+  el('action-notice').hidden=!actionText;
+  el('pending-panel').hidden=!pending||actionBusy;
+  el('action-message').hidden=!actionText&&!pending;
+  el('retry-action').textContent=actionBusy?'Confirmando...':'Confirmar operação novamente';
+  el('retry-action').disabled=actionBusy||checking||!sessionToken||!shop;
+}
+function updateControls(){
+  const blocked=actionBusy||!!pending||!shop||!sessionToken;
+  for(const control of document.querySelectorAll('[data-work]')){
+    control.disabled=blocked||(checking&&control.tagName==='BUTTON');
+  }
+  const unavailable=view==='products'&&!productsReady;
+  el('new-product').disabled=blocked||checking||unavailable;
+  el('logout').disabled=actionBusy;
+  el('cancel-check').disabled=actionBusy;
+  renderNotice();
+}
 function clearShop(){
-  for(const id of ['shop-symbol','shop-name','welcome','shop-state'])el(id).textContent='';
+  shop=null;products=[];productsReady=false;
+  for(const id of ['shop-symbol','shop-name','welcome','shop-state','store-toggle','active-products','archived-products'])el(id).textContent='';
+  el('products-data').hidden=true;
   document.documentElement.style.setProperty('--accent','#1684ed');
+}
+function clearSession(){
+  epoch++;sessionToken=null;sessionExpiry=0;checking=false;actionBusy=false;
+  pending=null;editor=null;view='home';showAction();clearShop();
+  el('product-form').reset();el('replenish-form').reset();el('correct-form').reset();
 }
 function showEntry(text='',error=false){
   clearShop();
   el('entry').hidden=false;el('dashboard').hidden=true;el('checking').hidden=true;
   el('pin-form').hidden=!deviceKey;el('forget').hidden=!deviceKey;
   el('entry-help').textContent=deviceKey?'Digite os seis números do seu PIN para entrar.':'Peça ao seu responsável o link de autorização para abrir sua lojinha neste aparelho.';
-  el('pin').value='';notice(text,error);
-}
-function clearSession(){
-  epoch++;sessionToken=null;sessionExpiry=0;checking=false;
+  el('pin').value='';notice(text,error);updateControls();
 }
 async function rpc(name,body){
   const r=await fetch(URL_BASE+'/rest/v1/rpc/'+name,{
     method:'POST',headers:{apikey:PUBLIC_KEY,'Content-Type':'application/json','Accept':'application/json'},
     body:JSON.stringify(body),cache:'no-store',signal:AbortSignal.timeout(12000)
   });
-  if(!r.ok)throw new Error('request_failed');
-  return r.json();
+  let data;
+  try{data=await r.json();}catch{
+    const err=new Error('resposta não confirmada');err.status=r.status;throw err;
+  }
+  if(!r.ok){
+    const err=new Error('request_failed');
+    err.status=r.status;err.code=typeof data?.code==='string'?data.code:'';
+    err.serverMessage=typeof data?.message==='string'?data.message:'';
+    throw err;
+  }
+  return data;
 }
 function validContext(x){
-  return x && typeof x.child_id==='string'&&/^[0-9a-f-]{36}$/i.test(x.child_id)&&
-    (typeof x.store_id==='number'&&Number.isSafeInteger(x.store_id)&&x.store_id>0)&&
-    typeof x.display_name==='string'&&x.display_name.length>0&&
+  return x&&typeof x.child_id==='string'&&/^[0-9a-f-]{36}$/i.test(x.child_id)&&
+    validId(x.store_id)&&typeof x.display_name==='string'&&x.display_name.length>0&&
     typeof x.store_name==='string'&&x.store_name.length>0&&
     typeof x.is_open==='boolean'&&Number.isFinite(Date.parse(x.expires_at));
 }
+function validProduct(p){
+  return p&&validId(p.id)&&typeof p.name==='string'&&p.name.length>0&&
+    typeof p.price==='number'&&Number.isFinite(p.price)&&p.price>=0&&
+    int(p.stock)&&int(p.stock_version)&&typeof p.is_active==='boolean';
+}
+function viewPanels(){
+  el('home-panel').hidden=view!=='home';
+  el('products-panel').hidden=view!=='products';
+  el('editor-panel').hidden=view!=='editor';
+}
 function displayShop(x){
+  shop=x;
   el('shop-symbol').textContent=(icons.includes(x.theme_icon)?x.theme_icon:'🧸')+' 🏪';
   el('shop-name').textContent=x.store_name;
   el('welcome').textContent='Olá, '+x.display_name+'!';
   el('shop-state').textContent=x.is_open?'🟢 Lojinha aberta':'🔴 Lojinha fechada';
+  el('store-toggle').textContent=x.is_open?'🔒 Fechar lojinha':'🔓 Abrir lojinha';
   document.documentElement.style.setProperty('--accent',colors.includes(x.theme_color)?x.theme_color:'#1684ed');
   el('entry').hidden=true;el('checking').hidden=true;el('dashboard').hidden=false;
+  viewPanels();updateControls();
+}
+function showChecking(){
+  clearShop();el('entry').hidden=true;el('dashboard').hidden=true;el('checking').hidden=false;updateControls();
+}
+function appendEmpty(parent,text){
+  const p=document.createElement('p');p.className='empty';p.textContent=text;parent.append(p);
+}
+function productRow(p){
+  const div=document.createElement('article');div.className='product'+(p.is_active?'':' archived');
+  const row=document.createElement('div');row.className='row';
+  const info=document.createElement('div');
+  const name=document.createElement('div');name.className='product-name';name.textContent=p.name;
+  const detail=document.createElement('p');
+  detail.textContent=money(p.price)+' · Estoque: '+p.stock;
+  info.append(name,detail);
+  const button=document.createElement('button');button.type='button';button.className='small secondary';button.dataset.work='';
+  button.textContent=p.is_active?'Editar ›':'Reativar';
+  button.setAttribute('aria-label',(p.is_active?'Editar ':'Reativar ')+p.name);
+  button.addEventListener('click',()=>{
+    if(!canAct())return;
+    if(p.is_active){openEditor(p);return;}
+    if(!confirm('Reativar '+p.name+' na sua lojinha?'))return;
+    beginAction('set_child_product_active',{p_product_id:p.id,p_is_active:true},'boolean','Produto reativado!','products');
+  });
+  row.append(info,button);div.append(row);return div;
+}
+function renderProducts(){
+  const a=el('active-products'),b=el('archived-products');
+  a.replaceChildren();b.replaceChildren();
+  const active=products.filter(p=>p.is_active),archived=products.filter(p=>!p.is_active);
+  el('active-heading').textContent='Produtos ativos ('+active.length+')';
+  el('archive-summary').textContent='📁 Produtos arquivados ('+archived.length+')';
+  for(const p of active)a.append(productRow(p));
+  for(const p of archived)b.append(productRow(p));
+  if(!active.length)appendEmpty(a,'Nenhum produto ativo. Cadastre seu primeiro produto!');
+  if(!archived.length)appendEmpty(b,'Nenhum produto arquivado.');
+  el('products-loading').hidden=true;el('products-data').hidden=!productsReady;
+  updateControls();
 }
 async function refreshContext(){
-  if(!sessionToken||checking)return;
+  if(!sessionToken||checking||actionBusy)return;
   if(Date.now()>=sessionExpiry){
     clearSession();showEntry('Sua sessão terminou. Digite novamente o PIN.',true);return;
   }
-  checking=true;
+  checking=true;updateControls();
   const currentEpoch=epoch, token=sessionToken;
   const current=()=>epoch===currentEpoch&&sessionToken===token;
   try{
     const rows=await rpc('get_child_session_context',{p_session_token:token});
     if(!current())return;
     if(!Array.isArray(rows)||rows.length!==1||!validContext(rows[0])||Date.parse(rows[0].expires_at)<=Date.now()){
-      clearSession();showEntry('O acesso não está mais disponível. Digite o PIN ou peça ajuda ao responsável.',true);return;
+      const wasPending=!!pending;
+      clearSession();showEntry(wasPending?
+        'O acesso terminou. Antes de repetir a operação, entre novamente e confira seus produtos e estoque.':
+        'O acesso não está mais disponível. Digite o PIN ou peça ajuda ao responsável.',true);return;
     }
     sessionExpiry=Math.min(sessionExpiry,Date.parse(rows[0].expires_at));
     displayShop(rows[0]);
+    if(view==='products'){
+      if(!productsReady){el('products-loading').hidden=false;el('products-data').hidden=true;}
+      try{
+        const rowsP=await rpc('get_child_products',{p_session_token:token});
+        if(!current())return;
+        if(!Array.isArray(rowsP)||!rowsP.every(validProduct)||new Set(rowsP.map(p=>p.id)).size!==rowsP.length)throw new Error('lista inválida');
+        products=rowsP;productsReady=true;renderProducts();
+        if(actionText==='Não foi possível carregar os produtos. Toque em Atualizar.')showAction();
+      }catch{
+        if(!current())return;
+        products=[];productsReady=false;el('products-data').hidden=true;el('products-loading').hidden=true;
+        if(!pending)showAction('Não foi possível carregar os produtos. Toque em Atualizar.','error');
+      }
+    }
   }catch{
     if(!current())return;
-    clearShop();el('entry').hidden=true;el('dashboard').hidden=true;el('checking').hidden=false;
+    showChecking();
   }finally{
-    if(current())checking=false;
+    if(current()){checking=false;updateControls();}
+  }
+}
+function canAct(){
+  if(sessionToken&&Date.now()>=sessionExpiry){
+    const wasPending=!!pending;
+    clearSession();showEntry(wasPending?'Sessão terminada. Confira o estoque depois de entrar novamente antes de repetir a operação.':'Sua sessão terminou. Digite novamente o PIN.',true);
+    return false;
+  }
+  return !!(sessionToken&&shop&&!checking&&!actionBusy&&!pending);
+}
+function showView(next,clear=true){
+  view=next;if(clear)showAction();viewPanels();
+  if(next==='products'){
+    // Toda entrada volta a consultar a lista do servidor.
+    productsReady=false;products=[];el('products-data').hidden=true;el('products-loading').hidden=false;
+    refreshContext();
+  }else updateControls();
+}
+function openEditor(p=null){
+  editor=p?{...p}:null;
+  el('editor-heading').textContent=p?'Editar produto':'Novo produto';
+  el('product-form').reset();el('replenish-form').reset();el('correct-form').reset();
+  el('product-name').value=p?p.name:'';
+  el('product-price').value=p?String(p.price).replace('.',','):'';
+  el('product-initial-stock').value='0';
+  el('product-initial-stock').required=!p;
+  el('initial-stock-field').hidden=!!p;
+  el('stock-management').hidden=!p;
+  el('product-stock-value').textContent=p?String(p.stock)+' un.':'';
+  if(p)el('correct-qty').value=String(p.stock);
+  showView('editor');el('product-name').focus();
+}
+function parsePrice(value){
+  const s=value.trim().replace(',','.');
+  if(!/^\d+(?:\.\d{1,2})?$/.test(s))return null;
+  const n=Number(s);return Number.isFinite(n)&&n>=0&&n<=999999?n:null;
+}
+function parseQuantity(value){
+  const s=value.trim();if(!/^\d{1,6}$/.test(s))return null;
+  const n=Number(s);return int(n)&&n<=999999?n:null;
+}
+function requestId(){
+  try{return crypto.randomUUID();}catch{showAction('Não foi possível preparar a operação. Atualize seu navegador.','error');return null;}
+}
+const messages={
+  'Dados do produto invalidos':'Confira o nome, o preço e o estoque.',
+  'Produto com este nome ja existe':'Já existe um produto ativo com esse nome.',
+  'Limite de produtos atingido':'Sua lojinha já tem 100 produtos ativos.',
+  'Produto indisponivel ou acesso nao autorizado':'Este produto não está disponível. Atualize a lista.',
+  'Produto alterado. Atualize os dados antes de editar':'O produto mudou em outro aparelho. Abra o produto novamente para editar.',
+  'Estoque alterado. Atualize os dados antes de corrigir':'O estoque mudou em outro aparelho. Confira o novo estoque antes de corrigir.',
+  'Produto arquivado':'Este produto está arquivado. Reative antes de movimentar.',
+  'Limite de estoque excedido':'O estoque atingiu o limite permitido.',
+  'Dados de reposicao invalidos':'Informe uma quantidade maior que zero.',
+  'Dados de correcao invalidos':'Informe um total válido de unidades.',
+  'Identificador de movimentacao ja utilizado':'Esta movimentação não pôde ser confirmada. Confira o estoque atualizado.',
+  'Identificador ja utilizado':'Este cadastro não pôde ser confirmado. Confira os produtos.'
+};
+const stale=new Set(['Produto alterado. Atualize os dados antes de editar','Estoque alterado. Atualize os dados antes de corrigir','Produto indisponivel ou acesso nao autorizado','Produto arquivado','Identificador de movimentacao ja utilizado','Identificador ja utilizado']);
+function beginAction(fn,body,result,success,next){
+  if(!canAct())return;
+  pending={fn,body,result,success,next};
+  showAction();runPending();
+}
+async function runPending(){
+  if(!pending||actionBusy||checking||!sessionToken||!shop)return;
+  if(Date.now()>=sessionExpiry){
+    clearSession();showEntry('Sessão terminada. Entre novamente e confira o estoque antes de repetir a operação.',true);return;
+  }
+  const op=pending, token=sessionToken, currentEpoch=epoch;
+  const current=()=>epoch===currentEpoch&&sessionToken===token&&pending===op;
+  actionBusy=true;showAction('Salvando...');updateControls();
+  let refresh=false;
+  try{
+    const result=await rpc(op.fn,{p_session_token:token,...op.body});
+    if(!current())return;
+    const ok=op.result==='boolean'?result===true:op.result==='id'?validId(result):int(result);
+    if(!ok)throw new Error('unconfirmed');
+    pending=null;editor=null;view=op.next;viewPanels();
+    if(view==='products'){productsReady=false;products=[];el('products-data').hidden=true;el('products-loading').hidden=false;}
+    showAction(op.success,'success');refresh=true;
+  }catch(error){
+    if(!current())return;
+    if(error.code==='42501'||error.status===401||error.status===403){
+      clearSession();showEntry('Seu acesso não está mais disponível. Entre novamente e confira o estado da lojinha antes de repetir a operação.',true);return;
+    }
+    if(error.status>=400&&error.status<500&&error.status!==408&&error.status!==429){
+      pending=null;
+      const msg=error.serverMessage;
+      showAction(Object.hasOwn(messages,msg)?messages[msg]:'Não foi possível concluir. Confira os dados e atualize a lista.','error');
+      if(stale.has(msg)){editor=null;view='products';productsReady=false;products=[];el('products-data').hidden=true;viewPanels();}
+      refresh=true;
+    }else{
+      // Perda de resposta: preservar exatamente a mesma solicitação,
+      // incluindo request_id e expectativas de versão. Não gerar outra.
+      showAction('A operação pode ter sido salva. Confirme novamente antes de continuar.','error');refresh=true;
+    }
+  }finally{
+    // Uma queda de conexão pode invalidar a leitura durante a requisição.
+    // Não permitir ações antigas sobre outra sessão.
+    if(sessionToken===token){
+      actionBusy=false;
+      if(epoch!==currentEpoch&&pending===op){
+        showAction('A conexão caiu. Confirme a mesma operação quando voltar.','error');
+        refresh=true;
+      }
+      updateControls();
+      if(refresh&&navigator.onLine)refreshContext();
+    }
   }
 }
 el('pin-form').addEventListener('submit',async event=>{
@@ -170,18 +476,72 @@ el('pin-form').addEventListener('submit',async event=>{
     if(r.status!=='ok'||!isToken(r.session_token)||!Number.isFinite(Date.parse(r.expires_at))||Date.parse(r.expires_at)<=Date.now()){
       notice('Não foi possível entrar. Confira seu PIN ou peça ao responsável uma nova autorização.',true);return;
     }
-    sessionToken=r.session_token;sessionExpiry=Date.parse(r.expires_at);epoch++;
-    // Guardar apenas a autorizacao do aparelho, nunca o PIN nem a sessao.
+    clearSession();sessionToken=r.session_token;sessionExpiry=Date.parse(r.expires_at);
+    // Somente a autorização do aparelho fica no navegador; o PIN e a sessão não.
     try{localStorage.setItem(DEVICE_STORAGE,deviceKey);}catch{}
-    el('entry').hidden=true;el('checking').hidden=false;
-    await refreshContext();
+    showChecking();await refreshContext();
   }catch{notice('Não foi possível verificar o acesso. Confira a conexão e tente novamente.',true);}
   finally{
     busy=false;el('pin').value='';el('pin').disabled=false;el('enter').disabled=false;el('forget').disabled=false;
   }
 });
+el('products-open').addEventListener('click',()=>{if(canAct())showView('products');});
+el('products-back').addEventListener('click',()=>{if(canAct())showView('home');});
+el('refresh-products').addEventListener('click',()=>{if(canAct())showView('products');});
+el('new-product').addEventListener('click',()=>{if(canAct()&&productsReady)openEditor();});
+el('editor-back').addEventListener('click',()=>{if(canAct()){editor=null;showView('products');}});
+el('store-toggle').addEventListener('click',()=>{
+  if(!canAct())return;
+  const next=!shop.is_open;
+  if(!next&&!confirm('Fechar a lojinha agora?'))return;
+  beginAction('set_child_store_open',{p_is_open:next},'boolean',next?'Lojinha aberta!':'Lojinha fechada.','home');
+});
+el('product-form').addEventListener('submit',event=>{
+  event.preventDefault();if(!canAct())return;
+  const name=el('product-name').value.trim(),price=parsePrice(el('product-price').value);
+  if(!name||[...name].length>80||price===null){showAction('Informe um nome e um preço válido, com até duas casas decimais.','error');return;}
+  if(editor){
+    beginAction('update_child_product',{
+      p_product_id:editor.id,p_expected_name:editor.name,p_expected_price:editor.price,p_name:name,p_price:price
+    },'boolean','Produto atualizado!','products');
+  }else{
+    const stock=parseQuantity(el('product-initial-stock').value);
+    if(stock===null){showAction('Informe o estoque inicial, de zero a 999999 unidades.','error');return;}
+    const id=requestId();if(!id)return;
+    beginAction('create_child_product',{p_name:name,p_price:price,p_stock:stock,p_request_id:id},'id','Produto cadastrado!','products');
+  }
+});
+el('replenish-form').addEventListener('submit',event=>{
+  event.preventDefault();if(!canAct()||!editor)return;
+  const quantity=parseQuantity(el('replenish-qty').value);
+  if(quantity===null||quantity===0){showAction('Informe quantas unidades chegaram, maior que zero.','error');return;}
+  if(!confirm('Adicionar '+quantity+' unidade(s) ao estoque de '+editor.name+'?'))return;
+  const id=requestId();if(!id)return;
+  beginAction('replenish_child_product_stock',{p_product_id:editor.id,p_quantity:quantity,p_request_id:id},'stock','Estoque reposto!','products');
+});
+el('correct-form').addEventListener('submit',event=>{
+  event.preventDefault();if(!canAct()||!editor)return;
+  const quantity=parseQuantity(el('correct-qty').value);
+  if(quantity===null){showAction('Informe o total de unidades, de zero a 999999.','error');return;}
+  if(!confirm('Corrigir o estoque de '+editor.name+' para '+quantity+' unidade(s)?'))return;
+  const id=requestId();if(!id)return;
+  beginAction('correct_child_product_stock',{
+    p_product_id:editor.id,p_expected_stock:editor.stock,p_expected_version:editor.stock_version,
+    p_new_stock:quantity,p_request_id:id
+  },'stock','Estoque corrigido!','products');
+});
+el('archive-product').addEventListener('click',()=>{
+  if(!canAct()||!editor)return;
+  if(!confirm('Arquivar '+editor.name+'? Ele sairá da vitrine, mas seu estoque e histórico serão preservados.'))return;
+  beginAction('set_child_product_active',{p_product_id:editor.id,p_is_active:false},'boolean','Produto arquivado!','products');
+});
+el('retry-action').addEventListener('click',runPending);
 async function logout(){
-  const token=sessionToken;clearSession();showEntry('Você saiu da lojinha.');
+  if(actionBusy)return;
+  const uncertain=!!pending;
+  if(uncertain&&!confirm('Há uma operação sem confirmação. Se sair, confira os produtos e o estoque antes de repetir. Deseja sair?'))return;
+  const token=sessionToken;clearSession();
+  showEntry(uncertain?'Você saiu. Confira os produtos e o estoque antes de repetir a operação.':'Você saiu da lojinha.');
   if(token){try{await rpc('logout_child_session',{p_session_token:token});}catch{}}
 }
 el('logout').addEventListener('click',logout);
@@ -196,11 +556,18 @@ el('forget').addEventListener('click',()=>{
 window.addEventListener('focus',refreshContext);
 window.addEventListener('online',refreshContext);
 window.addEventListener('offline',()=>{
-  if(sessionToken){epoch++;checking=false;clearShop();el('dashboard').hidden=true;el('checking').hidden=false;}
+  if(sessionToken){epoch++;checking=false;showChecking();}
+});
+window.addEventListener('beforeunload',event=>{
+  if(pending){event.preventDefault();event.returnValue='';}
 });
 setInterval(refreshContext,30000);
-// A expiracao e checada localmente mesmo entre consultas.
-setInterval(()=>{if(sessionToken&&Date.now()>=sessionExpiry){clearSession();showEntry('Sua sessão terminou. Digite novamente o PIN.',true);}},1000);
+setInterval(()=>{
+  if(sessionToken&&Date.now()>=sessionExpiry){
+    const wasPending=!!pending;
+    clearSession();showEntry(wasPending?'Sessão terminada. Entre novamente e confira o estoque antes de repetir a operação.':'Sua sessão terminou. Digite novamente o PIN.',true);
+  }
+},1000);
 showEntry();
 })();
 </script>
