@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex,nofollow">
+<title>Evobrinque — Recuperação de senha</title>
+<script>
+// Retirar credenciais do endereço antes de carregar recursos externos.
+const recoveryCallback = (() => {
+  const h = new URLSearchParams(location.hash.slice(1));
+  const q = new URLSearchParams(location.search);
+  const present = ['access_token','refresh_token','type','error','error_code','error_description','code'].some(k => h.has(k) || q.has(k));
+  const valid = h.get('type') === 'recovery' && !!h.get('access_token') && !!h.get('refresh_token') &&
+    !['error','error_code','error_description','code'].some(k => h.has(k) || q.has(k));
+  const result = {present, valid, access:valid?h.get('access_token'):null, refresh:valid?h.get('refresh_token'):null};
+  if (location.hash || location.search) history.replaceState(null,'',location.pathname);
+  return result;
+})();
+</script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2"></script>
+<style>
+:root{--navy:#153178;--blue:#1859c9;--green:#0dbb68;--bg:#f3f8ff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--navy);font-family:system-ui,-apple-system,Segoe UI,sans-serif}
+main{max-width:520px;min-height:100dvh;margin:auto;padding:20px 16px;background:linear-gradient(#e4f4fc,#fff 70%)}
+.brand{text-align:center;font-weight:900;font-size:28px;color:#1684ed;line-height:1.1}
+.brand span{color:#ed546b}.tag{text-align:center;font-size:10px;letter-spacing:1.8px;font-weight:800;margin:4px 0 25px}
+.card{background:white;border-radius:22px;padding:20px;box-shadow:0 6px 22px #24447818}
+h1{font-size:22px;margin:0 0 10px}p{font-size:14px;line-height:1.5;color:#586b8d}
+label{display:block;font-weight:800;margin:16px 0 6px}
+input{width:100%;border:2px solid #dce5f0;border-radius:13px;padding:13px;font:inherit;color:var(--navy);background:#fff}
+button,.back{display:block;width:100%;padding:15px;border:0;border-radius:15px;font:inherit;font-weight:800;cursor:pointer;text-align:center;text-decoration:none}
+button{background:var(--green);color:#fff;margin-top:18px}
+button:disabled{background:#dbe2ec;color:#657592;cursor:not-allowed}
+.back{background:#e8f0ff;color:var(--blue);margin-top:12px}
+.note{border-radius:12px;padding:12px;background:#eef6ff;overflow-wrap:anywhere}
+.note.error{background:#fff0f1;color:#a32446}
+.note.ok{background:#e2f8eb;color:#087945}
+[hidden]{display:none!important}.foot{text-align:center;font-size:11px;margin:24px 0;color:#64769c}
+</style>
+</head>
+<body>
+<main>
+<div class="brand">🛒 Evo<span>brinque</span></div>
+<div class="tag">BRINCAR · APRENDER · CRESCER</div>
+<section class="card" aria-labelledby="title">
+<h1 id="title">Recuperar senha</h1>
+<p id="intro">Aguarde um instante.</p>
+<p id="notice" class="note" role="status" aria-live="polite" hidden></p>
+<form id="request-form" hidden>
+<label for="email">E-mail da conta do responsável</label>
+<input id="email" type="email" autocomplete="email" maxlength="254" required>
+<button id="request-button" type="submit">Enviar link de recuperação</button>
+</form>
+<form id="reset-form" hidden>
+<p id="account" class="note" hidden></p>
+<label for="password">Nova senha</label>
+<input id="password" type="password" autocomplete="new-password" minlength="12" maxlength="128" required>
+<p>Use pelo menos 12 caracteres.</p>
+<label for="confirm">Confirme a nova senha</label>
+<input id="confirm" type="password" autocomplete="new-password" minlength="12" maxlength="128" required>
+<button id="reset-button" type="submit">Salvar nova senha</button>
+</form>
+<a class="back" href="./">Voltar ao Evobrinque</a>
+</section>
+<p class="foot">EVOBRINQUE · Sem compras reais</p>
+</main>
+<script>
+(() => {
+'use strict';
+const URL_BASE='https://qulltcckmrkawsyxbfux.supabase.co';
+const PUBLIC_KEY='sb_publishable_ms3LdQ7ogy3do2kuoFnn_g_408wYs3t';
+const REDIRECT='https://denisacoutinho-lang.github.io/evobrinque/recuperar-senha.html';
+const el=id=>document.getElementById(id);
+let client=null, verifiedUserId=null, busy=false, mode='loading', cooldownUntil=0;
+function message(text,kind='') {
+  el('notice').textContent=text;
+  el('notice').className='note'+(kind?' '+kind:'');
+  el('notice').hidden=!text;
+}
+function clearPasswords(){el('password').value='';el('confirm').value='';}
+function setMode(next){
+  mode=next;
+  el('request-form').hidden=next!=='request';
+  el('reset-form').hidden=next!=='reset';
+  el('title').textContent=next==='reset'?'Definir nova senha':next==='done'?'Senha atualizada':'Recuperar senha';
+  el('intro').textContent=next==='reset'?'Crie uma nova senha para a sua conta de responsável.':
+    next==='done'?'Entre novamente no Evobrinque usando a nova senha.':
+    next==='request'?'Informe seu e-mail. Enviaremos um link para criar uma nova senha, se o endereço estiver cadastrado.':'Aguarde um instante.';
+  if(next!=='reset'){clearPasswords();el('account').textContent='';el('account').hidden=true;}
+}
+function makeClient(){
+  return window.supabase.createClient(URL_BASE,PUBLIC_KEY,{
+    auth:{storageKey:'evobrinque-recovery-v1',persistSession:false,autoRefreshToken:false,detectSessionInUrl:false,flowType:'implicit'},
+    global:{fetch:(input,init={})=>fetch(input,{...init,signal:init.signal?AbortSignal.any([init.signal,AbortSignal.timeout(20000)]):AbortSignal.timeout(20000)})}
+  });
+}
+function invalidLink(){
+  verifiedUserId=null;
+  client=null;
+  setMode('request');
+  message('Este link não é válido ou expirou. Solicite um novo link de recuperação.','error');
+}
+function updateCooldown(){
+  const remaining=Math.max(0,Math.ceil((cooldownUntil-Date.now())/1000));
+  el('request-button').disabled=busy||remaining>0;
+  el('request-button').textContent=busy?'Enviando...':remaining?'Aguarde '+remaining+' s':'Enviar link de recuperação';
+  if(remaining>0)setTimeout(updateCooldown,1000);
+}
+async function initialize(){
+  if(!window.supabase?.createClient){
+    setMode('unavailable');
+    message('Não foi possível carregar o serviço de autenticação. Atualize a página e tente novamente.','error');
+    recoveryCallback.access=null;recoveryCallback.refresh=null;
+    return;
+  }
+  if(!recoveryCallback.present){setMode('request');return;}
+  if(!recoveryCallback.valid){invalidLink();return;}
+  try{
+    client=makeClient();
+    const credentials={access_token:recoveryCallback.access,refresh_token:recoveryCallback.refresh};
+    recoveryCallback.access=null;recoveryCallback.refresh=null;
+    const {data,error}=await client.auth.setSession(credentials);
+    if(error||!data.session?.user?.id)throw new Error('invalid');
+    const res=await client.auth.getUser();
+    if(res.error||!res.data.user?.id||res.data.user.id!==data.session.user.id||!res.data.user.email||res.data.user.is_anonymous)throw new Error('invalid');
+    verifiedUserId=res.data.user.id;
+    setMode('reset');
+    el('account').textContent='Conta: '+res.data.user.email;
+    el('account').hidden=false;
+    message('');
+  }catch{invalidLink();}
+}
+el('request-form').addEventListener('submit',async event=>{
+  event.preventDefault();
+  if(mode!=='request'||busy||Date.now()<cooldownUntil)return;
+  const email=el('email').value.trim();
+  if(!email||!el('email').validity.valid)return;
+  busy=true;el('email').disabled=true;updateCooldown();message('');
+  try{
+    const requestClient=makeClient();
+    const {error}=await requestClient.auth.resetPasswordForEmail(email,{redirectTo:REDIRECT});
+    if(error&&error.status!==429)throw error;
+    cooldownUntil=Date.now()+60000;
+    message('Se o endereço estiver cadastrado, você receberá um e-mail com o link de recuperação. Confira também a caixa de spam.','ok');
+  }catch{
+    message('Não foi possível concluir a solicitação agora. Aguarde um momento e tente novamente.','error');
+  }finally{busy=false;el('email').disabled=false;updateCooldown();}
+});
+el('reset-form').addEventListener('submit',async event=>{
+  event.preventDefault();
+  if(mode!=='reset'||busy||!verifiedUserId||!client)return;
+  const password=el('password').value;
+  if(password.length<12||password.length>128){message('Use uma senha de 12 a 128 caracteres.','error');return;}
+  if(password!==el('confirm').value){message('As senhas não coincidem. Confira e tente novamente.','error');return;}
+  busy=true;
+  for(const id of ['password','confirm','reset-button'])el(id).disabled=true;
+  el('reset-button').textContent='Salvando...';message('');
+  try{
+    const check=await client.auth.getUser();
+    if(check.error||check.data.user?.id!==verifiedUserId){invalidLink();return;}
+    const {data,error}=await client.auth.updateUser({password});
+    if(error){
+      if(error.status===401||error.status===403||error.code==='session_not_found'||error.code==='session_expired'){invalidLink();return;}
+      if(error.code==='same_password'){message('Escolha uma senha diferente da anterior.','error');return;}
+      if(error.code==='weak_password'){message('Escolha uma senha mais segura, com pelo menos 12 caracteres.','error');return;}
+      if(error.code==='reauthentication_needed'){invalidLink();return;}
+      throw error;
+    }
+    if(data.user?.id!==verifiedUserId)throw new Error('unconfirmed');
+    verifiedUserId=null;
+    setMode('done');message('Senha atualizada com sucesso. Encerrando as sessões da conta...','ok');
+    let logoutFailed=false;
+    try{const result=await client.auth.signOut({scope:'global'});logoutFailed=!!result.error;}catch{logoutFailed=true;}
+    client=null;
+    message(logoutFailed?'Senha atualizada. Não foi possível confirmar o encerramento das outras sessões.':'Senha atualizada com sucesso! Entre novamente com a nova senha.','ok');
+  }catch{
+    message('Não foi possível confirmar a alteração. Tente entrar com a nova senha ou solicite outro link de recuperação.','error');
+    verifiedUserId=null;client=null;setMode('request');
+  }finally{
+    busy=false;clearPasswords();
+    for(const id of ['password','confirm','reset-button'])el(id).disabled=false;
+    el('reset-button').textContent='Salvar nova senha';
+  }
+});
+initialize();
+})();
+</script>
+</body>
+</html>
