@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex,nofollow">
+<title>Evobrinque — Minha lojinha</title>
+<script>
+// O segredo do dispositivo vem no fragmento, que nao e enviado ao servidor web.
+const receivedDeviceKey = (() => {
+  const raw = new URLSearchParams(location.hash.slice(1)).get('device');
+  if (location.hash || location.search) history.replaceState(null, '', location.pathname);
+  return raw && /^[a-f0-9]{64}$/.test(raw) ? raw : null;
+})();
+</script>
+<style>
+:root{--navy:#153178;--blue:#1859c9;--green:#0dbb68;--accent:#1684ed;--bg:#f3f8ff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--navy);font-family:system-ui,-apple-system,Segoe UI,sans-serif}
+main{max-width:520px;min-height:100dvh;margin:auto;padding:20px 16px;background:linear-gradient(#e4f4fc,#fff 70%)}
+.brand{text-align:center;font-size:28px;line-height:1.1;font-weight:900;color:#1684ed}
+.brand span{color:#ed546b}.tag{text-align:center;font-size:10px;font-weight:800;letter-spacing:1.7px;margin:4px 0 24px}
+.card{background:#fff;border-radius:22px;padding:20px;box-shadow:0 6px 22px #24447818;margin-bottom:14px}
+h1{font-size:24px;margin:0 0 12px}h2{font-size:21px;margin:0 0 10px}p{font-size:14px;line-height:1.5;color:#586b8d}
+label{display:block;font-weight:800;margin:18px 0 8px}
+input{width:100%;border:2px solid #dce5f0;border-radius:14px;padding:15px;font:inherit;color:var(--navy);text-align:center;font-size:22px;letter-spacing:.25em}
+button{width:100%;border:0;border-radius:15px;padding:16px;margin-top:12px;font:inherit;font-weight:800;background:var(--green);color:white;cursor:pointer}
+button.secondary{background:#e8f0ff;color:var(--blue)}
+button:disabled{background:#dbe2ec;color:#657592;cursor:not-allowed}
+.note{padding:12px;border-radius:12px;background:#eef6ff;overflow-wrap:anywhere}
+.note.error{background:#fff0f1;color:#a32446}
+.hero{background:linear-gradient(120deg,#e7f4ff,#fff5db);border-top:4px solid var(--accent);text-align:center;padding:25px 16px}
+.symbol{font-size:44px;margin:0 0 8px}
+.foot{text-align:center;font-size:11px;color:#64769c;margin:24px 0}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<div class="brand">🛒 Evo<span>brinque</span></div>
+<div class="tag">BRINCAR · APRENDER · CRESCER</div>
+<section class="card" id="entry" aria-labelledby="entry-title">
+<h1 id="entry-title">🔑 Minha lojinha</h1>
+<p id="entry-help"></p>
+<form id="pin-form" hidden>
+<label for="pin">Digite seu PIN</label>
+<input id="pin" type="password" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" autocomplete="off" required aria-describedby="entry-help">
+<button type="submit" id="enter">Entrar na minha lojinha</button>
+</form>
+<p id="entry-notice" class="note" role="status" aria-live="polite" hidden></p>
+<button type="button" class="secondary" id="forget" hidden>Remover autorização deste aparelho</button>
+</section>
+<section id="dashboard" hidden>
+<div class="card hero">
+<div class="symbol" id="shop-symbol"></div>
+<h1 id="shop-name"></h1>
+<p id="welcome"></p>
+<p id="shop-state"></p>
+</div>
+<div class="card">
+<h2>Minha lojinha</h2>
+<p>Seu acesso infantil está pronto. As ferramentas de produtos e pedidos serão disponibilizadas nas próximas etapas.</p>
+<button class="secondary" id="logout" type="button">Sair da lojinha</button>
+</div>
+</section>
+<section id="checking" class="card" hidden>
+<h2>Verificando acesso...</h2>
+<p>Se a conexão estiver indisponível, tente novamente.</p>
+<button id="retry" type="button">Verificar novamente</button>
+<button id="cancel-check" type="button" class="secondary">Sair da lojinha</button>
+</section>
+<p class="foot">EVOBRINQUE · Pedidos de brincadeira · Sem compras reais</p>
+</main>
+<script>
+(() => {
+'use strict';
+const URL_BASE='https://qulltcckmrkawsyxbfux.supabase.co';
+const PUBLIC_KEY='sb_publishable_ms3LdQ7ogy3do2kuoFnn_g_408wYs3t';
+const DEVICE_STORAGE='evobrinque_child_device_v1';
+const colors=['#1684ed','#ed579d','#18b76b','#ffbd2e','#9459e9','#f16c37'];
+const icons=['🧸','🚀','⚽','⭐','🎮','🌈'];
+const el=id=>document.getElementById(id);
+const isToken=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
+function storedDevice(){
+  try{const v=localStorage.getItem(DEVICE_STORAGE);return isToken(v)?v:null;}catch{return null;}
+}
+let deviceKey=receivedDeviceKey||storedDevice();
+let sessionToken=null, sessionExpiry=0, busy=false, checking=false, epoch=0;
+function notice(text,error=false){
+  el('entry-notice').textContent=text;
+  el('entry-notice').className='note'+(error?' error':'');
+  el('entry-notice').hidden=!text;
+}
+function clearShop(){
+  for(const id of ['shop-symbol','shop-name','welcome','shop-state'])el(id).textContent='';
+  document.documentElement.style.setProperty('--accent','#1684ed');
+}
+function showEntry(text='',error=false){
+  clearShop();
+  el('entry').hidden=false;el('dashboard').hidden=true;el('checking').hidden=true;
+  el('pin-form').hidden=!deviceKey;el('forget').hidden=!deviceKey;
+  el('entry-help').textContent=deviceKey?'Digite os seis números do seu PIN para entrar.':'Peça ao seu responsável o link de autorização para abrir sua lojinha neste aparelho.';
+  el('pin').value='';notice(text,error);
+}
+function clearSession(){
+  epoch++;sessionToken=null;sessionExpiry=0;checking=false;
+}
+async function rpc(name,body){
+  const r=await fetch(URL_BASE+'/rest/v1/rpc/'+name,{
+    method:'POST',headers:{apikey:PUBLIC_KEY,'Content-Type':'application/json','Accept':'application/json'},
+    body:JSON.stringify(body),cache:'no-store',signal:AbortSignal.timeout(12000)
+  });
+  if(!r.ok)throw new Error('request_failed');
+  return r.json();
+}
+function validContext(x){
+  return x && typeof x.child_id==='string'&&/^[0-9a-f-]{36}$/i.test(x.child_id)&&
+    (typeof x.store_id==='number'&&Number.isSafeInteger(x.store_id)&&x.store_id>0)&&
+    typeof x.display_name==='string'&&x.display_name.length>0&&
+    typeof x.store_name==='string'&&x.store_name.length>0&&
+    typeof x.is_open==='boolean'&&Number.isFinite(Date.parse(x.expires_at));
+}
+function displayShop(x){
+  el('shop-symbol').textContent=(icons.includes(x.theme_icon)?x.theme_icon:'🧸')+' 🏪';
+  el('shop-name').textContent=x.store_name;
+  el('welcome').textContent='Olá, '+x.display_name+'!';
+  el('shop-state').textContent=x.is_open?'🟢 Lojinha aberta':'🔴 Lojinha fechada';
+  document.documentElement.style.setProperty('--accent',colors.includes(x.theme_color)?x.theme_color:'#1684ed');
+  el('entry').hidden=true;el('checking').hidden=true;el('dashboard').hidden=false;
+}
+async function refreshContext(){
+  if(!sessionToken||checking)return;
+  if(Date.now()>=sessionExpiry){
+    clearSession();showEntry('Sua sessão terminou. Digite novamente o PIN.',true);return;
+  }
+  checking=true;
+  const currentEpoch=epoch, token=sessionToken;
+  const current=()=>epoch===currentEpoch&&sessionToken===token;
+  try{
+    const rows=await rpc('get_child_session_context',{p_session_token:token});
+    if(!current())return;
+    if(!Array.isArray(rows)||rows.length!==1||!validContext(rows[0])||Date.parse(rows[0].expires_at)<=Date.now()){
+      clearSession();showEntry('O acesso não está mais disponível. Digite o PIN ou peça ajuda ao responsável.',true);return;
+    }
+    sessionExpiry=Math.min(sessionExpiry,Date.parse(rows[0].expires_at));
+    displayShop(rows[0]);
+  }catch{
+    if(!current())return;
+    clearShop();el('entry').hidden=true;el('dashboard').hidden=true;el('checking').hidden=false;
+  }finally{
+    if(current())checking=false;
+  }
+}
+el('pin-form').addEventListener('submit',async event=>{
+  event.preventDefault();
+  if(busy||sessionToken||!isToken(deviceKey))return;
+  const pin=el('pin').value;
+  if(!/^[0-9]{6}$/.test(pin)){notice('Digite seis números.',true);return;}
+  busy=true;el('pin').disabled=true;el('enter').disabled=true;el('forget').disabled=true;
+  notice('Verificando seu PIN...');
+  try{
+    const rows=await rpc('login_child_device',{p_device_key:deviceKey,p_pin:pin});
+    el('pin').value='';
+    if(!Array.isArray(rows)||rows.length!==1)throw new Error('unexpected');
+    const r=rows[0];
+    if(r.status==='locked'){
+      notice('Muitas tentativas. Aguarde 15 minutos ou peça ao responsável para redefinir o PIN.',true);return;
+    }
+    if(r.status!=='ok'||!isToken(r.session_token)||!Number.isFinite(Date.parse(r.expires_at))||Date.parse(r.expires_at)<=Date.now()){
+      notice('Não foi possível entrar. Confira seu PIN ou peça ao responsável uma nova autorização.',true);return;
+    }
+    sessionToken=r.session_token;sessionExpiry=Date.parse(r.expires_at);epoch++;
+    // Guardar apenas a autorizacao do aparelho, nunca o PIN nem a sessao.
+    try{localStorage.setItem(DEVICE_STORAGE,deviceKey);}catch{}
+    el('entry').hidden=true;el('checking').hidden=false;
+    await refreshContext();
+  }catch{notice('Não foi possível verificar o acesso. Confira a conexão e tente novamente.',true);}
+  finally{
+    busy=false;el('pin').value='';el('pin').disabled=false;el('enter').disabled=false;el('forget').disabled=false;
+  }
+});
+async function logout(){
+  const token=sessionToken;clearSession();showEntry('Você saiu da lojinha.');
+  if(token){try{await rpc('logout_child_session',{p_session_token:token});}catch{}}
+}
+el('logout').addEventListener('click',logout);
+el('cancel-check').addEventListener('click',logout);
+el('retry').addEventListener('click',refreshContext);
+el('forget').addEventListener('click',()=>{
+  if(busy||sessionToken)return;
+  if(!confirm('Remover a autorização deste aparelho? Você precisará de um novo link do responsável.'))return;
+  try{localStorage.removeItem(DEVICE_STORAGE);}catch{}
+  deviceKey=null;showEntry('Autorização removida deste aparelho.');
+});
+window.addEventListener('focus',refreshContext);
+window.addEventListener('online',refreshContext);
+window.addEventListener('offline',()=>{
+  if(sessionToken){epoch++;checking=false;clearShop();el('dashboard').hidden=true;el('checking').hidden=false;}
+});
+setInterval(refreshContext,30000);
+// A expiracao e checada localmente mesmo entre consultas.
+setInterval(()=>{if(sessionToken&&Date.now()>=sessionExpiry){clearSession();showEntry('Sua sessão terminou. Digite novamente o PIN.',true);}},1000);
+showEntry();
+})();
+</script>
+</body>
+</html>
