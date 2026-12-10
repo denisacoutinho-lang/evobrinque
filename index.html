@@ -149,6 +149,7 @@ function initializeSupabaseClient() {
       remoteProducts = [];
       remoteStatus = 'unauthorized';
 
+      if (ownedStoreSettingsDialog?.open) ownedStoreSettingsDialog.close();
       closeConfirm();
       render();
       return;
@@ -318,6 +319,10 @@ function updateAdminAuthControls() {
   if (createStore) {
     createStore.disabled = Boolean(adminAuthOperation || remoteBusy || adminOrderAction || onlineStoreBusy || inviteBusy);
   }
+  const settingsButton = document.getElementById('owned-store-settings-button');
+  if (settingsButton) settingsButton.disabled = !canEditOwnedStoreSettings();
+  const homeSettings = document.getElementById('home-store-settings');
+  if (homeSettings && adminAccessToken) homeSettings.disabled = !canEditOwnedStoreSettings();
   const storeSelector = document.getElementById('owned-store');
   if (storeSelector) {
     storeSelector.disabled = Boolean(adminAuthOperation || remoteBusy || adminOrderAction || onlineStoreBusy || inviteBusy);
@@ -352,6 +357,10 @@ ${responsibleRegistrationComplete===true ?
     ＋ ${ownedStores.length?'Criar nova lojinha':'Criar minha primeira lojinha'}
   </button>` : ''}
 ${ACTIVE_STORE_ID ? `
+<button class="button secondary" id="owned-store-settings-button" type="button"
+  onclick="openOwnedStoreSettings()" ${canEditOwnedStoreSettings()?'':'disabled'}>
+  🎨 Personalizar lojinha
+</button>
 <div class="note" role="status">
   <b>🏪 Estado da lojinha online:</b>
   ${onlineStoreStatus === 'ready'
@@ -820,6 +829,230 @@ function openOwnedStoreCreation() {
   }
 }
 
+// 695.5.4 — Personalizacao online por lojinha, sem alterar o tema administrativo.
+const STORE_THEME_COLORS = ['#1684ed','#ed579d','#18b76b','#ffbd2e','#9459e9','#f16c37'];
+const STORE_THEME_COLOR_LABELS = ['Azul','Rosa','Verde','Amarelo','Roxo','Laranja'];
+const STORE_THEME_ICONS = ['🧸','🚀','⚽','⭐','🎮','🌈'];
+const STORE_THEME_ICON_LABELS = ['Ursinho','Foguete','Bola','Estrela','Videogame','Arco-íris'];
+let ownedStoreTheme = null;
+let ownedStoreThemeRequest = 0;
+let ownedStoreSettingsDialog = null;
+
+function validStoreTheme(value) {
+  return Boolean(value && Number.isSafeInteger(value.store_id) && value.store_id > 0 &&
+    typeof value.store_name === 'string' && value.store_name.trim().length > 0 &&
+    [...value.store_name].length <= 60 &&
+    STORE_THEME_COLORS.includes(value.theme_color) &&
+    STORE_THEME_ICONS.includes(value.theme_icon));
+}
+
+function storeThemeForView() {
+  if (inviteTokenFromURL) {
+    return inviteValidationStatus === 'valid' && validStoreTheme(invitedStore)
+      ? invitedStore : {store_name:'Minha vitrine',theme_color:'#1684ed',theme_icon:'🧸'};
+  }
+  if (adminAccessToken) {
+    if (ownedStoreTheme && ownedStoreTheme.userId === ADMIN_USER_ID &&
+        ownedStoreTheme.generation === adminSessionGeneration &&
+        ownedStoreTheme.data.store_id === ACTIVE_STORE_ID) return ownedStoreTheme.data;
+    return {store_name:ownedStores.find(s=>s.store_id===ACTIVE_STORE_ID)?.store_name||'Minha vitrine',
+      theme_color:'#1684ed',theme_icon:'🧸'};
+  }
+  return {store_name:'Minha vitrine', theme_color:color, theme_icon:symbol};
+}
+
+// Seleciona texto com contraste adequado contra a cor escolhida.
+function storeThemeText(accent) {
+  const channels = [1,3,5].map(i=>parseInt(accent.slice(i,i+2),16)/255)
+    .map(v=>v<=0.04045?v/12.92:Math.pow((v+0.055)/1.055,2.4));
+  const luminance = channels[0]*0.2126+channels[1]*0.7152+channels[2]*0.0722;
+  return (1.05/(luminance+0.05)) >= ((luminance+0.05)/0.05) ? '#ffffff' : '#000000';
+}
+
+function applyStoreTheme() {
+  const theme = storeThemeForView();
+  const shopping = ['preview','cart','checkout','order-success','online-checkout'].includes(page) &&
+    (!inviteTokenFromURL || (inviteValidationStatus==='valid' && familyGuestEntered));
+  root.classList.toggle('shopping-theme', shopping);
+  root.style.setProperty('--shop-accent', theme.theme_color);
+  root.style.setProperty('--shop-text', storeThemeText(theme.theme_color));
+  const title = document.getElementById('store-preview-name');
+  const icon = document.getElementById('store-preview-icon');
+  const familyTitle = document.getElementById('family-store-title');
+  if (title) title.textContent = theme.store_name;
+  if (icon) icon.textContent = theme.theme_icon + ' 🏪';
+  if (familyTitle && inviteValidationStatus === 'valid') {
+    familyTitle.textContent = theme.theme_icon + ' ' + theme.store_name;
+  }
+}
+
+function ownedStoreContext() {
+  const id = ACTIVE_STORE_ID, userId = ADMIN_USER_ID, generation = adminSessionGeneration;
+  return {id,userId,generation,current:()=>Boolean(adminAccessToken && !inviteTokenFromURL &&
+    ADMIN_USER_ID===userId && ACTIVE_STORE_ID===id && adminSessionGeneration===generation)};
+}
+
+function acceptOwnedStoreTheme(context, data) {
+  if (!context.current()) return false;
+  ownedStoreTheme = {userId:context.userId,generation:context.generation,data};
+  ownedStores = ownedStores.map(s=>s.store_id===data.store_id?{...s,store_name:data.store_name}:s);
+  accountNotice = 'Lojinha selecionada: ' + data.store_name;
+  applyStoreTheme();
+  return true;
+}
+
+async function refreshOwnedStoreTheme() {
+  if (!adminAccessToken || !ACTIVE_STORE_ID || inviteTokenFromURL ||
+      adminAuthOperation==='store-settings') return;
+  const context = ownedStoreContext();
+  const request = ++ownedStoreThemeRequest;
+  try {
+    const {data,error} = await initializeSupabaseClient().rpc('get_owned_store_settings',
+      {p_store_id:context.id}).abortSignal(AbortSignal.timeout(10000));
+    if (!context.current() || request !== ownedStoreThemeRequest) return;
+    if (error || !Array.isArray(data) || data.length!==1 ||
+        !validStoreTheme(data[0]) || data[0].store_id!==context.id) return;
+    acceptOwnedStoreTheme(context,data[0]);
+  } catch { /* tema padrao ou ultimo tema confirmado da mesma lojinha */ }
+}
+
+function canEditOwnedStoreSettings() {
+  return Boolean(!inviteTokenFromURL && adminAccessToken && ADMIN_USER_ID && ACTIVE_STORE_ID &&
+    responsibleRegistrationComplete===true && !adminAuthOperation && !ownedStoreSettingsDialog &&
+    !ownedStoreCreationOpen && !remoteBusy && !adminOrderAction && !onlineStoreBusy && !inviteBusy);
+}
+
+async function openOwnedStoreSettings() {
+  if (!canEditOwnedStoreSettings()) return;
+  const context = ownedStoreContext();
+  ++ownedStoreThemeRequest; // invalida consultas anteriores a esta edicao
+  adminAuthOperation = 'store-settings';
+  updateAdminAuthControls();
+  let modal = null;
+  let saving = false;
+  let loading = true;
+  let initial = null;
+  let finished = false;
+  const finish = () => {
+    if (finished) return;
+    finished = true;
+    if (ownedStoreSettingsDialog === modal) ownedStoreSettingsDialog = null;
+    if (adminAuthOperation === 'store-settings') finishAdminAuthOperation();
+  };
+  try {
+    modal = document.createElement('dialog');
+    ownedStoreSettingsDialog = modal;
+    modal.className = 'card';
+    modal.style.cssText = 'width:calc(100% - 32px);max-width:440px;max-height:90dvh;overflow:auto;border:0;color:#153178;margin:auto';
+    modal.setAttribute('aria-labelledby','owned-theme-title');
+    modal.innerHTML = `
+      <h2 id="owned-theme-title">🎨 Personalizar lojinha</h2>
+      <p class="muted">O nome, a cor e o símbolo serão compartilhados com os familiares.</p>
+      <p id="owned-theme-loading" class="note" role="status">Consultando sua lojinha...</p>
+      <form id="owned-theme-form" hidden>
+        <div class="field"><label for="owned-theme-name">Nome da lojinha</label>
+          <input id="owned-theme-name" required maxlength="60" autocomplete="off"></div>
+        <h2>Cor principal</h2>
+        <div class="swatches" role="group" aria-label="Cor principal">
+          ${STORE_THEME_COLORS.map((c,i)=>`<button type="button" class="swatch" data-theme-color="${c}" style="background:${c};width:44px;height:44px" aria-label="${STORE_THEME_COLOR_LABELS[i]}" aria-pressed="false"></button>`).join('')}
+        </div>
+        <h2 style="margin-top:22px">Símbolo</h2>
+        <div class="swatches" role="group" aria-label="Símbolo da lojinha">
+          ${STORE_THEME_ICONS.map((s,i)=>`<button type="button" class="swatch" data-theme-icon="${s}" style="width:49px;height:49px;font-size:23px" aria-label="${STORE_THEME_ICON_LABELS[i]}" aria-pressed="false">${s}</button>`).join('')}
+        </div>
+        <div id="owned-theme-preview" class="card hero" style="margin:18px 0;border-top:4px solid #1684ed;box-shadow:none">
+          <div id="owned-theme-preview-icon" style="font-size:42px"></div>
+          <h2 id="owned-theme-preview-name" style="overflow-wrap:anywhere"></h2>
+        </div>
+        <p id="owned-theme-error" class="admin-error" role="alert"></p>
+        <button class="button" id="owned-theme-save" type="submit">Salvar personalização</button>
+      </form>
+      <button class="button secondary" id="owned-theme-cancel" type="button">Cancelar</button>`;
+    const form=modal.querySelector('#owned-theme-form');
+    const name=modal.querySelector('#owned-theme-name');
+    const error=modal.querySelector('#owned-theme-error');
+    const status=modal.querySelector('#owned-theme-loading');
+    const save=modal.querySelector('#owned-theme-save');
+    const cancel=modal.querySelector('#owned-theme-cancel');
+    const colors=[...modal.querySelectorAll('[data-theme-color]')];
+    const icons=[...modal.querySelectorAll('[data-theme-icon]')];
+    let selectedColor='#1684ed', selectedIcon='🧸';
+    const paint = () => {
+      colors.forEach(b=>{const active=b.dataset.themeColor===selectedColor;b.classList.toggle('selected',active);b.setAttribute('aria-pressed',String(active));});
+      icons.forEach(b=>{const active=b.dataset.themeIcon===selectedIcon;b.classList.toggle('selected',active);b.setAttribute('aria-pressed',String(active));});
+      modal.querySelector('#owned-theme-preview').style.borderTopColor=selectedColor;
+      modal.querySelector('#owned-theme-preview-icon').textContent=selectedIcon+' 🏪';
+      modal.querySelector('#owned-theme-preview-name').textContent=name.value.trim()||'Nome da lojinha';
+    };
+    modal.addEventListener('close',()=>{modal.remove();finish();},{once:true});
+    modal.addEventListener('cancel',e=>{if(saving)e.preventDefault();});
+    cancel.addEventListener('click',()=>{if(!saving)modal.close();});
+    name.addEventListener('input',paint);
+    colors.forEach(b=>b.addEventListener('click',()=>{if(!saving){selectedColor=b.dataset.themeColor;paint();}}));
+    icons.forEach(b=>b.addEventListener('click',()=>{if(!saving){selectedIcon=b.dataset.themeIcon;paint();}}));
+    form.addEventListener('submit',async e=>{
+      e.preventDefault();
+      if (loading || saving || !initial) return;
+      if (!context.current() || responsibleRegistrationComplete!==true) {modal.close();return;}
+      const newName=name.value.trim();
+      if (!newName || [...newName].length>60 || !STORE_THEME_COLORS.includes(selectedColor) ||
+          !STORE_THEME_ICONS.includes(selectedIcon)) {
+        error.textContent='Confira o nome, a cor e o símbolo.';return;
+      }
+      saving=true; error.textContent=''; save.textContent='Salvando...';
+      [name,save,cancel,...colors,...icons].forEach(b=>b.disabled=true);
+      try {
+        const {data,error:rpcError}=await initializeSupabaseClient().rpc('update_owned_store_settings',{
+          p_store_id:context.id,p_store_name:newName,p_theme_color:selectedColor,p_theme_icon:selectedIcon
+        }).abortSignal(AbortSignal.timeout(15000));
+        if (!context.current()) {modal.close();return;}
+        if (rpcError) {
+          if (rpcError.message==='Nome de lojinha ja utilizado') {error.textContent='Você já tem uma lojinha com esse nome.';return;}
+          throw rpcError;
+        }
+        if (!Array.isArray(data)||data.length!==1||!validStoreTheme(data[0])||
+            data[0].store_id!==context.id||data[0].store_name!==newName||
+            data[0].theme_color!==selectedColor||data[0].theme_icon!==selectedIcon) throw new Error('Sem confirmação.');
+        acceptOwnedStoreTheme(context,data[0]);
+        saving=false;
+        modal.close();
+        finish();
+        render();
+        alert('Personalização salva com sucesso!');
+      } catch {
+        if (!context.current()) {modal.close();return;}
+        error.textContent='Não foi possível confirmar o salvamento. Tente novamente ou reabra para consultar.';
+      } finally {
+        saving=false;save.textContent='Salvar personalização';
+        [name,save,cancel,...colors,...icons].forEach(b=>b.disabled=false);
+      }
+    });
+    document.body.appendChild(modal);
+    modal.showModal();
+    const {data,error:rpcError}=await initializeSupabaseClient().rpc('get_owned_store_settings',
+      {p_store_id:context.id}).abortSignal(AbortSignal.timeout(10000));
+    if (!modal.open || ownedStoreSettingsDialog!==modal) return;
+    if (!context.current()) {modal.close();return;}
+    if (rpcError||!Array.isArray(data)||data.length!==1||!validStoreTheme(data[0])||
+        data[0].store_id!==context.id) throw new Error('Consulta indisponível.');
+    initial=data[0];acceptOwnedStoreTheme(context,initial);
+    name.value=initial.store_name; selectedColor=initial.theme_color; selectedIcon=initial.theme_icon;
+    loading=false;status.hidden=true;form.hidden=false;paint();name.focus();
+  } catch {
+    if (modal && modal.open) {
+      if (!context.current()) modal.close();
+      else {
+        const status=modal.querySelector('#owned-theme-loading');
+        status.textContent='Não foi possível consultar a personalização. Feche e tente novamente.';
+      }
+    } else {
+      if (modal) modal.remove();
+      finish();
+      if (context.current()) alert('Não foi possível abrir a personalização.');
+    }
+  }
+}
+
 async function selectOwnedStore(id,initial=false){
   if(!adminAccessToken||(!initial&&adminAuthOperation)||remoteBusy||adminOrderAction||onlineStoreBusy||inviteBusy||remoteStockPending()) {render();return;}
   const store=ownedStores.find(s=>s.store_id===id);
@@ -843,7 +1076,9 @@ async function selectOwnedStore(id,initial=false){
   STOCK_PENDING_KEY='evobrinque_stock_pending_v2_'+ADMIN_USER_ID+'_'+id;
   STOCK_TRACE_KEY=STOCK_PENDING_KEY+'_trace';
   accountNotice='Lojinha selecionada: '+store.store_name;
-  render(); await loadOnlineStoreStatus(); loadRemoteProducts(); loadAdminOrders();
+  render();
+  refreshOwnedStoreTheme();
+  await loadOnlineStoreStatus(); loadRemoteProducts(); loadAdminOrders();
 }
 
 // Estado da lojinha online, consultado no Supabase.
@@ -1910,6 +2145,7 @@ function go(p){
   window.scrollTo(0,0);
   if(p==='preview'||p==='products'||(inviteTokenFromURL && ['cart','online-checkout'].includes(p)))loadRemoteProducts();
   if(p==='preview'||p==='products')loadOnlineStoreStatus();
+  if(p==='preview' && adminAccessToken && ACTIVE_STORE_ID) refreshOwnedStoreTheme();
    if(p==='orders' && adminAccessToken) loadAdminOrders();
 }
 function changeTab(t){tab=t;render()}
@@ -1990,11 +2226,12 @@ function render(){
 
     root.innerHTML =
       '<section class="card">' +
-      '<h2>🏪 ' + (inviteValidationStatus === 'valid' && invitedStore ? escapeHTML(invitedStore.store_name) : 'Convite familiar') + '</h2>' +
+      '<h2 id="family-store-title">' + (inviteValidationStatus === 'valid' && invitedStore ? escapeHTML(invitedStore.theme_icon + ' ' + invitedStore.store_name) : '🏪 Convite familiar') + '</h2>' +
       '<p class="muted">' + message + '</p>' +
      (inviteValidationStatus === 'valid' ? '<div class="field"><label for="family-guest-name">Como podemos te chamar?</label><input id="family-guest-name" maxlength="35" placeholder="Digite seu nome ou apelido"></div>' : '') +
      (inviteValidationStatus === 'valid' ? '<button class="button" onclick="enterFamilyShop()">Entrar na lojinha</button>' : inviteValidationStatus === 'error' ? '<button class="button" onclick="validateFamilyInvite()">Tentar novamente</button>' : '') +
       '</section>';
+    root.classList.remove('shopping-theme');
 
     return;
   }
@@ -2005,7 +2242,7 @@ function render(){
   let html = '';
 if(page==='home')html=`<div class="home-screen"><section class="card hero"><div class="art">🏪 🧸 🚗 ⚽</div><h1>${adminAccessToken?'Olá, responsável!':'Olá!'}</h1><p>Vamos cuidar da sua lojinha?</p></section><section class="card status"><div><b>${escapeHTML(adminAccessToken?(ownedStores.find(s=>s.store_id===ACTIVE_STORE_ID)?.store_name||'Nenhuma lojinha selecionada'):'EVOBRINQUE')}</b><div class="muted">${onlineStoreStatus === 'ready'
   ? (onlineStoreOpen ? '🟢 Loja online aberta' : '🔴 Loja online fechada')
-  : '🟡 Entre em Produtos para verificar o estado online'}</div></div></section><section class="grid"><button class="tile" onclick="go('products')"><span class="emoji">📦</span>Produtos</button><button class="tile" onclick="go('orders')"><span class="count" id="orders-count" ${adminOrdersCount()?'':'hidden'}>${adminOrdersCount()}</span><span class="emoji">📋</span>Pedidos</button><button class="tile" ${adminAccessToken?'disabled':''} onclick="go('sales')"><span class="emoji">📊</span>Minhas vendas</button><button class="tile" ${adminAccessToken?'disabled':''} onclick="go('shop')"><span class="emoji">🏪</span>Minha lojinha</button></section><button class="button secondary" onclick="go('preview')">👀 Ver minha loja</button></div>`;
+  : '🟡 Entre em Produtos para verificar o estado online'}</div></div></section><section class="grid"><button class="tile" onclick="go('products')"><span class="emoji">📦</span>Produtos</button><button class="tile" onclick="go('orders')"><span class="count" id="orders-count" ${adminOrdersCount()?'':'hidden'}>${adminOrdersCount()}</span><span class="emoji">📋</span>Pedidos</button><button class="tile" ${adminAccessToken?'disabled':''} onclick="go('sales')"><span class="emoji">📊</span>Minhas vendas</button><button class="tile" id="home-store-settings" ${adminAccessToken&&!canEditOwnedStoreSettings()?'disabled':''} onclick="adminAccessToken?openOwnedStoreSettings():go('shop')"><span class="emoji">🏪</span>Minha lojinha</button></section><button class="button secondary" onclick="go('preview')">👀 Ver minha loja</button></div>`;
 if(page==='products')html=header('Meus produtos')+adminPanelHTML()+remoteAdminHTML()+(adminAccessToken?'':`<div class="card"><h2>📱 Produtos deste aparelho</h2><input placeholder="🔎 Buscar produto" aria-label="Buscar produto" oninput="filterProducts(this.value)"><p id="feedback" class="note" hidden></p><div id="product-list">${productRows(products)}</div><button class="button" onclick="showAdd()">＋ Adicionar produto</button><p class="tiny">Produtos cadastrados: ${products.length}/100. Salvos apenas neste navegador.</p></div>`);
 if(page==='form'||page==='edit'){
  const p=page==='edit'?products.find(x=>x.id===editId):null;
@@ -2048,7 +2285,7 @@ if(page==='orders')html=header('Meus pedidos')+adminOrdersHTML()+(adminAccessTok
 if(page==='order-detail')html=orderDetail();
 if(page==='sales'){const delivered=orders.filter(o=>o.status==='Entregues'),units=delivered.reduce((a,o)=>a+o.items.reduce((b,l)=>b+l.qty,0),0),total=delivered.reduce((a,o)=>a+o.total,0);html=header('Minhas vendas')+`<div class="card"><div class="statrow"><div class="stat"><strong>${delivered.length}</strong><small>Pedidos entregues</small></div><div class="stat"><strong>${units}</strong><small>Produtos vendidos</small></div><div class="stat"><strong>${money(total)}</strong><small>Dinheiro de brincadeira</small></div></div><h2 style="margin-top:24px">Histórico</h2>${delivered.map(o=>`<div class="order-entry"><b>🎉 ${escapeHTML(o.buyer)}</b><small>${o.items.reduce((a,l)=>a+l.qty,0)} unidades · ${money(o.total)}</small><button class="button secondary" onclick="viewOrder('${o.id}')">Ver pedido</button></div>`).join('')||'<p class="muted">As vendas aparecem aqui quando os pedidos forem entregues.</p>'}<p class="tiny">Valores fictícios.</p></div>`}
 if(page==='shop')html=header('Minha lojinha')+`<div class="card"><label for="shopname">Nome da loja</label><input id="shopname" maxlength="40" value="${shopName.replaceAll('"','&quot;')}" oninput="shopName=this.value"><h2 style="margin-top:20px">Cor principal</h2><div class="swatches">${['#1684ed','#ed579d','#18b76b','#ffbd2e','#9459e9','#f16c37'].map(c=>`<button class="swatch ${c===color?'selected':''}" style="background:${c}" aria-label="Escolher cor" onclick="color='${c}';render()"></button>`).join('')}</div><h2 style="margin-top:20px">Símbolo</h2><div class="swatches">${['🧸','🚀','⚽','⭐','🎮','🌈'].map(s=>`<button class="swatch ${s===symbol?'selected':''}" style="width:49px;height:49px;font-size:23px" onclick="symbol='${s}';render()">${s}</button>`).join('')}</div><button class="button" onclick="go('home')">Salvar alterações</button></div>`;
-if(page==='preview'){syncCart();html=header('Minha vitrine')+`<section class="card hero"><div class="art">${symbol} 🏪</div><h2>${escapeHTML(inviteTokenFromURL && invitedStore ? invitedStore.store_name : (ownedStores.find(s=>s.store_id===ACTIVE_STORE_ID)?.store_name||'Minha vitrine'))}</h2><p>
+if(page==='preview'){syncCart();html=header('Minha vitrine')+`<section class="card hero"><div class="art" id="store-preview-icon">${escapeHTML(storeThemeForView().theme_icon)} 🏪</div><h2 id="store-preview-name">${escapeHTML(storeThemeForView().store_name)}</h2><p>
 ${inviteTokenFromURL
   ? (onlineStoreStatus === 'ready'
       ? (onlineStoreOpen ? '🟢 Lojinha online aberta' : '🔴 Lojinha online fechada')
@@ -2060,10 +2297,9 @@ ${inviteTokenFromURL
 
 </p>${inviteTokenFromURL && familyGuestEntered ? '<p>Olá, '+escapeHTML(familyGuestName)+'!</p><button class="button secondary" style="width:auto;margin:8px auto 0;padding:8px 14px;font-size:14px" onclick="confirmFamilySwitch()">Trocar usuário</button>' : ''}</section><div class="cart-top" style="margin:14px 0"><h2>Produtos da lojinha</h2><button class="button secondary" onclick="go('cart')">🛒 Carrinho (${onlineCartUnits()})</button></div><p id="feedback" class="note" hidden></p><div id="remote-products" class="shop-grid">${remotePanelHTML()}</div>${true ? '' : '<p class="remote-caption" style="margin-top:18px">📱 Produtos deste aparelho · Compras de teste locais</p>'}${inviteTokenFromURL ? '' : `<div class="shop-grid">${''}</div>`}${!inviteTokenFromURL && !adminAccessToken && cartUnits()?`<button class="button cart-floating" onclick="go('cart')">🛒 Ver carrinho · ${cartUnits()} ${cartUnits()===1?'item':'itens'} · ${money(cartTotal())}</button>`:''}<p class="tiny">Produtos sincronizados na lojinha. ${ONLINE_ORDER_ENABLED?'Pedidos online habilitados.':'Envio de pedidos online temporariamente indisponível.'}</p>`}
 if(page==='cart')html=adminAccessToken&&!inviteTokenFromURL?header('Meu carrinho')+'<div class="card">Use um convite familiar para montar um pedido.</div>':inviteTokenFromURL?onlineCartView():(onlineCartUnits()>0?onlineCartView():cartView());
-root.classList.toggle('shopping-theme',['preview','cart','checkout','order-success'].includes(page));
-root.style.setProperty('--shop-accent',color);
-root.style.setProperty('--shop-text',color==='#ffbd2e'?'#153178':'#ffffff');
-root.innerHTML=html;if(page==='form'||page==='edit')updatePhotoUI()}
+root.innerHTML=html;
+applyStoreTheme();
+if(page==='form'||page==='edit')updatePhotoUI()}
 function productRows(list){return list.length?list.map(p=>`<div class="item"><div class="pic">${photoTag(p)}</div><div class="grow"><b>${escapeHTML(p.name)}</b><small>${money(p.price)} · Estoque: ${p.stock}</small></div><button class="product-action" onclick="showEdit('${p.id}')">Editar ›</button></div>`).join(''):'<p class="muted">Nenhum produto por aqui. Que tal cadastrar o primeiro?</p>'}
 function filterProducts(q){document.getElementById('product-list').innerHTML=productRows(products.filter(p=>p.name.toLowerCase().includes(q.toLowerCase())))}
  
@@ -2193,6 +2429,7 @@ function suspendFamilyAccess(status) {
 async function validateFamilyInvite() {
   if (!inviteTokenFromURL || familyInviteCheckBusy || inviteValidationStatus === 'invalid') return;
   familyInviteCheckBusy = true;
+  const generation = familyInviteGeneration;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 10000);
   try {
@@ -2200,7 +2437,7 @@ async function validateFamilyInvite() {
       suspendFamilyAccess('invalid');
       return;
     }
-    const response = await fetch(SUPABASE_URL + '/rest/v1/rpc/get_invited_store', {
+    const response = await fetch(SUPABASE_URL + '/rest/v1/rpc/get_invited_store_settings', {
       method: 'POST',
       headers: {'apikey': SUPABASE_PUBLISHABLE_KEY, 'Content-Type': 'application/json'},
       body: JSON.stringify({p_token: inviteTokenFromURL}),
@@ -2209,24 +2446,26 @@ async function validateFamilyInvite() {
     });
     if (!response.ok) throw new Error('Falha ao verificar convite.');
     const result = await response.json();
+    if (generation !== familyInviteGeneration) return;
     if (!Array.isArray(result)) throw new Error('Resposta inválida.');
     if (result.length === 0) {
       suspendFamilyAccess('invalid');
       return;
     }
-    if (result.length !== 1 || !result[0]?.store_id) throw new Error('Resposta inválida.');
+    if (result.length !== 1 || !validStoreTheme(result[0])) throw new Error('Resposta inválida.');
     if (!navigator.onLine) { suspendFamilyAccess('error'); return; }
     const wasValid = inviteValidationStatus === 'valid';
     invitedStore = result[0];
     inviteValidationStatus = 'valid';
     if (!familyGuestEntered) restoreFamilyIdentity();
     if (!wasValid) render();
+    else applyStoreTheme();
     if (familyGuestEntered && !onlineOrderBusy) {
       await loadOnlineStoreStatus({background: true});
       if (familyGuestEntered && inviteValidationStatus === 'valid' && !onlineOrderBusy) await loadRemoteProducts({background:true});
     }
   } catch (error) {
-    suspendFamilyAccess('error');
+    if (generation === familyInviteGeneration) suspendFamilyAccess('error');
   } finally {
     clearTimeout(timeout);
     familyInviteCheckBusy = false;
