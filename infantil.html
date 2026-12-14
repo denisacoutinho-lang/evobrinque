@@ -54,6 +54,20 @@ form.details label{margin-top:12px}.stockbox{background:#f2f7ff;padding:14px;bor
 .actions{display:grid;grid-template-columns:1fr 1fr;gap:10px}.actions button{font-size:14px}
 @media(max-width:360px){main{padding:16px 10px}.card{padding:15px}.actions{grid-template-columns:1fr}}
 
+ .order-tabs{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0}
+.order-tabs button{margin:0;padding:12px 8px;min-height:44px;background:#e8f0ff;color:var(--blue);font-size:14px}
+.order-tabs button[aria-pressed="true"]{background:var(--navy);color:white}
+.order-tabs button:disabled{opacity:.65}
+.order-card{border:1px solid #dfe9f5;background:#f8fbff;border-radius:16px;padding:14px;margin:12px 0}
+.order-card h3{font-size:17px;margin:0;overflow-wrap:anywhere}
+.order-card p{margin:6px 0;overflow-wrap:anywhere}
+.order-item{display:flex;justify-content:space-between;gap:8px;align-items:baseline;border-top:1px solid #e1eaf4;padding:9px 0;font-size:13px}
+.order-item span:first-child{min-width:0;overflow-wrap:anywhere}
+.order-item span:last-child{white-space:nowrap;font-weight:800}
+.order-total{display:flex;justify-content:space-between;gap:8px;padding:10px 0;border-top:1px solid #e1eaf4;font-weight:800}
+.order-pagination{display:flex;justify-content:space-between;align-items:center;gap:10px;padding-top:12px}
+.order-pagination button{width:auto;margin:0;padding:12px;font-size:13px}
+.order-pagination span{font-size:12px;color:#64769c}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -92,7 +106,8 @@ form.details label{margin-top:12px}.stockbox{background:#f2f7ff;padding:14px;bor
 <h2>Minha lojinha</h2>
 <button id="store-toggle" type="button" class="accent" data-work></button>
 <button id="products-open" type="button" class="secondary" data-work>📦 Meus produtos</button>
-<p class="note">🛒 Os pedidos de brincadeira serão disponibilizados na próxima etapa.</p>
+<button id="orders-open" type="button" class="secondary" data-work>🛒 Meus pedidos</button>
+<p id="orders-indicator" class="subtle" role="status" aria-live="polite">Consultando pedidos...</p>
 </section>
 
 <section id="products-panel" class="card" hidden>
@@ -110,6 +125,27 @@ form.details label{margin-top:12px}.stockbox{background:#f2f7ff;padding:14px;bor
 <summary id="archive-summary">📁 Produtos arquivados</summary>
 <div id="archived-products"></div>
 </details>
+</div>
+</section>
+
+<section id="orders-panel" class="card" hidden>
+<div class="row"><h2>🛒 Meus pedidos</h2><button id="orders-back" class="small secondary" data-work type="button">← Voltar</button></div>
+<p>Prepare e entregue os pedidos de brincadeira da sua lojinha.</p>
+<div class="order-tabs" aria-label="Situação dos pedidos">
+<button id="order-tab-pending" aria-pressed="true" type="button" data-work>Novos</button>
+<button id="order-tab-preparing" aria-pressed="false" type="button" data-work>Preparando</button>
+<button id="order-tab-delivered" aria-pressed="false" type="button" data-work>Entregues</button>
+<button id="order-tab-cancelled" aria-pressed="false" type="button" data-work>Cancelados</button>
+</div>
+<button id="orders-refresh" class="secondary" data-work type="button">🔄 Atualizar pedidos</button>
+<p id="orders-loading" role="status" class="note" hidden>Carregando pedidos...</p>
+<div id="orders-data" hidden>
+<div id="orders-list"></div>
+<div class="order-pagination">
+<button id="orders-prev" class="secondary" type="button" data-work hidden>← Anterior</button>
+<span id="orders-page"></span>
+<button id="orders-next" class="secondary" type="button" data-work hidden>Próxima →</button>
+</div>
 </div>
 </section>
 
@@ -180,6 +216,9 @@ let deviceKey=receivedDeviceKey||storedDevice();
 let sessionToken=null, sessionExpiry=0, epoch=0, busy=false, checking=false, actionBusy=false;
 let shop=null, products=[], productsReady=false, view='home', editor=null, pending=null;
 let actionText='', actionKind='';
+const orderTabs={pending:'Novos',preparing:'Preparando',delivered:'Entregues',cancelled:'Cancelados'};
+const orderPageSize=20;
+let orderTab='pending', orderRows=[], orderCounts=null, ordersReady=false, orderCursor=null, orderTrail=[], orderMore=false;
 
 function notice(text,error=false){
   el('entry-notice').textContent=text;
@@ -205,19 +244,25 @@ function updateControls(){
   }
   const unavailable=view==='products'&&!productsReady;
   el('new-product').disabled=blocked||checking||unavailable;
+  el('orders-prev').disabled=blocked||checking||!ordersReady||!orderTrail.length;
+  el('orders-next').disabled=blocked||checking||!ordersReady||!orderMore;
   el('logout').disabled=actionBusy;
   el('cancel-check').disabled=actionBusy;
   renderNotice();
 }
 function clearShop(){
   shop=null;products=[];productsReady=false;
+  orderRows=[];orderCounts=null;ordersReady=false;orderMore=false;
+  el('orders-list').replaceChildren();el('orders-data').hidden=true;
+  renderOrderCounts();
   for(const id of ['shop-symbol','shop-name','welcome','shop-state','store-toggle','active-products','archived-products'])el(id).textContent='';
   el('products-data').hidden=true;
   document.documentElement.style.setProperty('--accent','#1684ed');
 }
 function clearSession(){
   epoch++;sessionToken=null;sessionExpiry=0;checking=false;actionBusy=false;
-  pending=null;editor=null;view='home';showAction();clearShop();
+  pending=null;editor=null;view='home';orderTab='pending';orderCursor=null;orderTrail=[];
+  showAction();clearShop();
   el('product-form').reset();el('replenish-form').reset();el('correct-form').reset();
 }
 function showEntry(text='',error=false){
@@ -259,6 +304,7 @@ function viewPanels(){
   el('home-panel').hidden=view!=='home';
   el('products-panel').hidden=view!=='products';
   el('editor-panel').hidden=view!=='editor';
+  el('orders-panel').hidden=view!=='orders';
 }
 function displayShop(x){
   shop=x;
@@ -309,6 +355,101 @@ function renderProducts(){
   el('products-loading').hidden=true;el('products-data').hidden=!productsReady;
   updateControls();
 }
+function renderOrderCounts(){
+  const n=orderCounts?.pending_count;
+  el('orders-open').textContent='🛒 Meus pedidos'+(int(n)&&n>0?' ('+n+' novos)':'');
+  el('orders-indicator').textContent=int(n)?(n===0?'Nenhum pedido novo.':n===1?'Você tem 1 pedido novo!':'Você tem '+n+' pedidos novos!'):'Contagem de pedidos indisponível. Abra Meus pedidos para atualizar.';
+  for(const kind of Object.keys(orderTabs)){
+    const tab=el('order-tab-'+kind);
+    tab.textContent=orderTabs[kind]+(orderCounts?' ('+orderCounts[kind+'_count']+')':'');
+    tab.setAttribute('aria-pressed',String(kind===orderTab));
+  }
+}
+function validCounts(rows){
+  return Array.isArray(rows)&&rows.length===1&&rows[0]&&Object.keys(orderTabs).every(k=>int(rows[0][k+'_count']));
+}
+function validOrder(row){
+  return row&&validId(row.order_id)&&typeof row.customer_name==='string'&&row.customer_name.length>0&&
+    row.status===orderTab&&Number.isFinite(Date.parse(row.created_at))&&
+    typeof row.total_amount==='number'&&Number.isFinite(row.total_amount)&&row.total_amount>=0&&
+    Array.isArray(row.items)&&row.items.length>0&&row.items.every(i=>i&&typeof i.product_name==='string'&&
+      validId(i.quantity)&&typeof i.unit_price==='number'&&Number.isFinite(i.unit_price)&&i.unit_price>=0&&
+      typeof i.subtotal==='number'&&Number.isFinite(i.subtotal)&&i.subtotal>=0);
+}
+function orderButton(text,css,callback){
+  const b=document.createElement('button');b.type='button';b.className=css;b.dataset.work='';b.textContent=text;
+  b.addEventListener('click',()=>{if(canAct())callback();});return b;
+}
+function orderCard(row){
+  const card=document.createElement('article');card.className='order-card';
+  const heading=document.createElement('h3');heading.textContent='Pedido #'+row.order_id;
+  const name=document.createElement('p');name.textContent='👤 '+row.customer_name;
+  const date=document.createElement('p');date.className='subtle';date.textContent=new Date(row.created_at).toLocaleString('pt-BR');
+  card.append(heading,name,date);
+  for(const item of row.items){
+    const div=document.createElement('div');div.className='order-item';
+    const info=document.createElement('span');info.textContent=item.quantity+' × '+item.product_name;
+    const value=document.createElement('span');value.textContent=money(item.subtotal);
+    div.append(info,value);card.append(div);
+  }
+  const total=document.createElement('div');total.className='order-total';
+  const label=document.createElement('span');label.textContent='Total de brincadeira';
+  const value=document.createElement('span');value.textContent=money(row.total_amount);
+  total.append(label,value);card.append(total);
+  if(row.status==='pending'||row.status==='preparing'){
+    const target=row.status==='pending'?'preparing':'delivered';
+    card.append(orderButton(target==='preparing'?'🍱 Preparar pedido':'✅ Marcar como entregue','',()=>{
+      if(target==='delivered'&&!confirm('Marcar o pedido #'+row.order_id+' como entregue?'))return;
+      beginAction('update_child_order_status',{p_order_id:row.order_id,p_new_status:target},'boolean',
+        target==='preparing'?'Pedido em preparação!':'Pedido entregue!','orders',target);
+    }));
+    card.append(orderButton('Cancelar pedido','danger',()=>{
+      if(!confirm('Cancelar o pedido #'+row.order_id+'? As unidades voltarão ao estoque.'))return;
+      beginAction('cancel_child_order',{p_order_id:row.order_id},'boolean','Pedido cancelado. Unidades devolvidas ao estoque!','orders','cancelled');
+    }));
+  }
+  return card;
+}
+function renderOrders(){
+  const list=el('orders-list');list.replaceChildren();
+  for(const row of orderRows)list.append(orderCard(row));
+  if(!orderRows.length)appendEmpty(list,'Nenhum pedido nesta situação.');
+  el('orders-page').textContent='Página '+(orderTrail.length+1);
+  el('orders-prev').hidden=!orderTrail.length;
+  el('orders-next').hidden=!orderMore;
+  el('orders-data').hidden=!ordersReady;el('orders-loading').hidden=true;
+  updateControls();
+}
+function resetOrderList(resetPage=true){
+  if(resetPage){orderCursor=null;orderTrail=[];}
+  ordersReady=false;orderRows=[];orderMore=false;
+  el('orders-data').hidden=true;el('orders-loading').hidden=false;
+}
+async function refreshOrders(token,current){
+  const readCounts=rpc('get_child_order_counts',{p_session_token:token});
+  if(view==='home'){
+    try{const rows=await readCounts;if(current()){orderCounts=validCounts(rows)?rows[0]:null;renderOrderCounts();}}
+    catch{if(current()){orderCounts=null;renderOrderCounts();}}
+    return;
+  }
+  if(!ordersReady){el('orders-loading').hidden=false;el('orders-data').hidden=true;}
+  const [counts,listed]=await Promise.allSettled([
+    readCounts,rpc('get_child_orders',{p_session_token:token,p_status:orderTab,p_before_id:orderCursor,p_limit:orderPageSize+1})
+  ]);
+  if(!current())return;
+  orderCounts=counts.status==='fulfilled'&&validCounts(counts.value)?counts.value[0]:null;
+  renderOrderCounts();
+  if(listed.status==='fulfilled'&&Array.isArray(listed.value)&&listed.value.every(validOrder)&&
+     listed.value.length<=orderPageSize+1&&new Set(listed.value.map(x=>x.order_id)).size===listed.value.length){
+    orderMore=listed.value.length>orderPageSize;orderRows=listed.value.slice(0,orderPageSize);ordersReady=true;
+    renderOrders();
+    if(actionText==='Não foi possível carregar os pedidos. Toque em Atualizar pedidos.')showAction();
+  }else{
+    ordersReady=false;orderRows=[];orderMore=false;
+    el('orders-list').replaceChildren();el('orders-data').hidden=true;el('orders-loading').hidden=true;
+    if(!pending)showAction('Não foi possível carregar os pedidos. Toque em Atualizar pedidos.','error');
+  }
+}
 async function refreshContext(){
   if(!sessionToken||checking||actionBusy)return;
   if(Date.now()>=sessionExpiry){
@@ -323,11 +464,13 @@ async function refreshContext(){
     if(!Array.isArray(rows)||rows.length!==1||!validContext(rows[0])||Date.parse(rows[0].expires_at)<=Date.now()){
       const wasPending=!!pending;
       clearSession();showEntry(wasPending?
-        'O acesso terminou. Antes de repetir a operação, entre novamente e confira seus produtos e estoque.':
+        'O acesso terminou. Antes de repetir a operação, entre novamente e confira seus pedidos, produtos e estoque.':
         'O acesso não está mais disponível. Digite o PIN ou peça ajuda ao responsável.',true);return;
     }
     sessionExpiry=Math.min(sessionExpiry,Date.parse(rows[0].expires_at));
     displayShop(rows[0]);
+    if(view==='home'||view==='orders')await refreshOrders(token,current);
+    if(!current())return;
     if(view==='products'){
       if(!productsReady){el('products-loading').hidden=false;el('products-data').hidden=true;}
       try{
@@ -352,7 +495,7 @@ async function refreshContext(){
 function canAct(){
   if(sessionToken&&Date.now()>=sessionExpiry){
     const wasPending=!!pending;
-    clearSession();showEntry(wasPending?'Sessão terminada. Confira o estoque depois de entrar novamente antes de repetir a operação.':'Sua sessão terminou. Digite novamente o PIN.',true);
+    clearSession();showEntry(wasPending?'Sessão terminada. Confira os pedidos e o estoque depois de entrar novamente antes de repetir a operação.':'Sua sessão terminou. Digite novamente o PIN.',true);
     return false;
   }
   return !!(sessionToken&&shop&&!checking&&!actionBusy&&!pending);
@@ -362,6 +505,10 @@ function showView(next,clear=true){
   if(next==='products'){
     // Toda entrada volta a consultar a lista do servidor.
     productsReady=false;products=[];el('products-data').hidden=true;el('products-loading').hidden=false;
+    refreshContext();
+  }else if(next==='orders'){
+    resetOrderList();renderOrderCounts();refreshContext();
+  }else if(next==='home'){
     refreshContext();
   }else updateControls();
 }
@@ -403,18 +550,24 @@ const messages={
   'Dados de reposicao invalidos':'Informe uma quantidade maior que zero.',
   'Dados de correcao invalidos':'Informe um total válido de unidades.',
   'Identificador de movimentacao ja utilizado':'Esta movimentação não pôde ser confirmada. Confira o estoque atualizado.',
-  'Identificador ja utilizado':'Este cadastro não pôde ser confirmado. Confira os produtos.'
+  'Identificador ja utilizado':'Este cadastro não pôde ser confirmado. Confira os produtos.',
+  'Pedido indisponivel ou acesso nao autorizado':'Este pedido não está disponível. Atualize a lista.',
+  'Transicao de status nao permitida':'O pedido já mudou de situação. Atualize a lista.',
+  'Cancelamento nao permitido':'Este pedido não pode mais ser cancelado.',
+  'Pedido sem itens':'Não foi possível cancelar um pedido sem itens.',
+  'Produto indisponivel para devolucao':'Não foi possível devolver o estoque. Peça ajuda ao responsável.',
+  'Status de destino invalido':'Situação do pedido inválida.'
 };
 const stale=new Set(['Produto alterado. Atualize os dados antes de editar','Estoque alterado. Atualize os dados antes de corrigir','Produto indisponivel ou acesso nao autorizado','Produto arquivado','Identificador de movimentacao ja utilizado','Identificador ja utilizado']);
-function beginAction(fn,body,result,success,next){
+function beginAction(fn,body,result,success,next,nextOrderTab=null){
   if(!canAct())return;
-  pending={fn,body,result,success,next};
+  pending={fn,body,result,success,next,nextOrderTab};
   showAction();runPending();
 }
 async function runPending(){
   if(!pending||actionBusy||checking||!sessionToken||!shop)return;
   if(Date.now()>=sessionExpiry){
-    clearSession();showEntry('Sessão terminada. Entre novamente e confira o estoque antes de repetir a operação.',true);return;
+    clearSession();showEntry('Sessão terminada. Entre novamente e confira os pedidos e o estoque antes de repetir a operação.',true);return;
   }
   const op=pending, token=sessionToken, currentEpoch=epoch;
   const current=()=>epoch===currentEpoch&&sessionToken===token&&pending===op;
@@ -426,6 +579,7 @@ async function runPending(){
     const ok=op.result==='boolean'?result===true:op.result==='id'?validId(result):int(result);
     if(!ok)throw new Error('unconfirmed');
     pending=null;editor=null;view=op.next;viewPanels();
+    if(view==='orders'){orderTab=op.nextOrderTab||orderTab;resetOrderList();renderOrderCounts();}
     if(view==='products'){productsReady=false;products=[];el('products-data').hidden=true;el('products-loading').hidden=false;}
     showAction(op.success,'success');refresh=true;
   }catch(error){
@@ -437,7 +591,8 @@ async function runPending(){
       pending=null;
       const msg=error.serverMessage;
       showAction(Object.hasOwn(messages,msg)?messages[msg]:'Não foi possível concluir. Confira os dados e atualize a lista.','error');
-      if(stale.has(msg)){editor=null;view='products';productsReady=false;products=[];el('products-data').hidden=true;viewPanels();}
+      if(op.next==='orders'){view='orders';resetOrderList();viewPanels();}
+      else if(stale.has(msg)){editor=null;view='products';productsReady=false;products=[];el('products-data').hidden=true;viewPanels();}
       refresh=true;
     }else{
       // Perda de resposta: preservar exatamente a mesma solicitação,
@@ -483,6 +638,21 @@ el('pin-form').addEventListener('submit',async event=>{
   }catch{notice('Não foi possível verificar o acesso. Confira a conexão e tente novamente.',true);}
   finally{
     busy=false;el('pin').value='';el('pin').disabled=false;el('enter').disabled=false;el('forget').disabled=false;
+  }
+});
+el('orders-open').addEventListener('click',()=>{if(canAct()){orderTab='pending';showView('orders');}});
+el('orders-back').addEventListener('click',()=>{if(canAct())showView('home');});
+el('orders-refresh').addEventListener('click',()=>{if(canAct())showView('orders');});
+for(const kind of Object.keys(orderTabs)){
+  el('order-tab-'+kind).addEventListener('click',()=>{if(canAct()){orderTab=kind;showView('orders');}});
+}
+el('orders-prev').addEventListener('click',()=>{
+  if(canAct()&&ordersReady&&orderTrail.length){orderCursor=orderTrail.pop();resetOrderList(false);refreshContext();}
+});
+el('orders-next').addEventListener('click',()=>{
+  if(canAct()&&ordersReady&&orderMore&&orderRows.length){
+    orderTrail.push(orderCursor);orderCursor=orderRows[orderRows.length-1].order_id;
+    resetOrderList(false);refreshContext();
   }
 });
 el('products-open').addEventListener('click',()=>{if(canAct())showView('products');});
@@ -539,9 +709,9 @@ el('retry-action').addEventListener('click',runPending);
 async function logout(){
   if(actionBusy)return;
   const uncertain=!!pending;
-  if(uncertain&&!confirm('Há uma operação sem confirmação. Se sair, confira os produtos e o estoque antes de repetir. Deseja sair?'))return;
+  if(uncertain&&!confirm('Há uma operação sem confirmação. Se sair, confira os pedidos, produtos e estoque antes de repetir. Deseja sair?'))return;
   const token=sessionToken;clearSession();
-  showEntry(uncertain?'Você saiu. Confira os produtos e o estoque antes de repetir a operação.':'Você saiu da lojinha.');
+  showEntry(uncertain?'Você saiu. Confira os pedidos, produtos e estoque antes de repetir a operação.':'Você saiu da lojinha.');
   if(token){try{await rpc('logout_child_session',{p_session_token:token});}catch{}}
 }
 el('logout').addEventListener('click',logout);
@@ -565,7 +735,7 @@ setInterval(refreshContext,30000);
 setInterval(()=>{
   if(sessionToken&&Date.now()>=sessionExpiry){
     const wasPending=!!pending;
-    clearSession();showEntry(wasPending?'Sessão terminada. Entre novamente e confira o estoque antes de repetir a operação.':'Sua sessão terminou. Digite novamente o PIN.',true);
+    clearSession();showEntry(wasPending?'Sessão terminada. Entre novamente e confira os pedidos e o estoque antes de repetir a operação.':'Sua sessão terminou. Digite novamente o PIN.',true);
   }
 },1000);
 showEntry();
