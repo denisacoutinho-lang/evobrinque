@@ -148,6 +148,7 @@ function initializeSupabaseClient() {
       remoteRequest++;
       remoteProducts = [];
       remoteStatus = 'unauthorized';
+      resetRemoteArchive();
 
       if (ownedStoreSettingsDialog?.open) ownedStoreSettingsDialog.close();
       if (childProfilesDialog?.open) childProfilesDialog.close();
@@ -171,11 +172,20 @@ function initializeSupabaseClient() {
 }
 let adminSessionGeneration = 0;
 let remoteProducts=[],remoteStatus='loading',remoteRequest=0;
+// 695.10.1 — produtos arquivados exclusivos do responsável.
+let remoteArchivedProducts=[],remoteArchivedStatus='unauthorized',remoteArchivedExpanded=false;
+function resetRemoteArchive(){
+  remoteArchivedProducts=[];remoteArchivedStatus='unauthorized';remoteArchivedExpanded=false;
+}
 async function loadRemoteProducts({background = false} = {}) {
   const request = ++remoteRequest;
   const isGuest = Boolean(inviteTokenFromURL);
+  const storeId=ACTIVE_STORE_ID;
 
   if (!background) remoteProducts = [];
+  remoteArchivedProducts=[];
+  remoteArchivedStatus=(!isGuest&&adminAccessToken&&ACTIVE_STORE_ID)?'loading':'unauthorized';
+  if(remoteArchivedStatus==='unauthorized')remoteArchivedExpanded=false;
 
   if (isGuest) {
     if (
@@ -242,12 +252,33 @@ async function loadRemoteProducts({background = false} = {}) {
         .from('products')
         .select('id,name,price,stock,stock_version,is_active')
         .eq('is_active', true)
-        .eq('store_id', ACTIVE_STORE_ID)
+        .eq('store_id', storeId)
         .order('id', { ascending: true });
 
       if (error) throw error;
 
       rows = data;
+
+      // A consulta de arquivados nunca é feita por meio de um convite familiar.
+      if(request!==remoteRequest||!adminAccessToken||storeId!==ACTIVE_STORE_ID)return;
+      try {
+        const {data:archived,error:archiveError}=await client
+          .rpc('get_owned_archived_products',{p_store_id:storeId})
+          .abortSignal(AbortSignal.timeout(10000));
+        if(request!==remoteRequest||!adminAccessToken)return;
+        if(archiveError||!Array.isArray(archived)||archived.some(p=>
+          !p||p.is_active!==false||!Number.isSafeInteger(Number(p.id))||Number(p.id)<1||
+          typeof p.name!=='string'||!Number.isFinite(Number(p.price))||Number(p.price)<0||
+          !Number.isSafeInteger(Number(p.stock))||Number(p.stock)<0||
+          !Number.isSafeInteger(Number(p.stock_version))||Number(p.stock_version)<0))
+          throw new Error('Lista de arquivados indisponível');
+        remoteArchivedProducts=archived;
+        remoteArchivedStatus='ready';
+      }catch(e){
+        if(request!==remoteRequest||!adminAccessToken)return;
+        remoteArchivedProducts=[];
+        remoteArchivedStatus='error';
+      }
     }
 
     if (request !== remoteRequest) return;
@@ -273,6 +304,10 @@ async function loadRemoteProducts({background = false} = {}) {
     );
 
     remoteStatus = 'ready';
+    if(!isGuest&&remoteEditId!==null&&!remoteProducts.some(p=>Number(p.id)===remoteEditId)){
+      remoteEditId=null;
+      if(!remoteMessage)remoteMessage='O produto não está mais ativo. Confira a lista atualizada.';
+    }
     if (isGuest && onlineStockIssues().length && ['Produto adicionado ao carrinho!','Carrinho atualizado.'].includes(onlineCartNotice)) onlineCartNotice = '';
 
   } catch (error) {
@@ -280,6 +315,7 @@ async function loadRemoteProducts({background = false} = {}) {
 
     remoteProducts = [];
     remoteStatus = 'error';
+    if(!isGuest){remoteArchivedProducts=[];remoteArchivedStatus='error';}
   }
 
   updateRemotePanel();
@@ -549,6 +585,7 @@ async function adminLogout() {
     remoteRequest++;
     remoteProducts = [];
     remoteStatus = 'unauthorized';
+    resetRemoteArchive();
 
     closeConfirm();
     render();
@@ -1280,7 +1317,7 @@ async function selectOwnedStore(id,initial=false){
     adminSessionGeneration++;
     remoteRequest++; storeStatusRequest++; resetAdminOrders(); closeConfirm();
     ACTIVE_STORE_ID=null; STOCK_PENDING_KEY=''; STOCK_TRACE_KEY='';
-    remoteProducts=[]; remoteStatus='unauthorized'; remoteEditId=null; remoteMessage='';
+    remoteProducts=[]; remoteStatus='unauthorized'; remoteEditId=null; remoteMessage=''; resetRemoteArchive();
     familyInviteToken=''; inviteMessage=''; onlineStoreOpen=null; onlineStoreStatus='unauthorized';
     try{localStorage.removeItem(lastOwnedStoreKey());}catch{}
     accountNotice='Selecione sua lojinha.';
@@ -1289,7 +1326,7 @@ async function selectOwnedStore(id,initial=false){
   if(!store||id===ACTIVE_STORE_ID){render();return;}
   if(!initial)adminSessionGeneration++;
   remoteRequest++; storeStatusRequest++; resetAdminOrders(); closeConfirm();
-  remoteProducts=[]; remoteStatus='loading'; remoteEditId=null; remoteMessage='';
+  remoteProducts=[]; remoteStatus='loading'; remoteEditId=null; remoteMessage=''; resetRemoteArchive();
   familyInviteToken=''; inviteMessage=''; onlineStoreOpen=null; onlineStoreStatus='loading';
   ACTIVE_STORE_ID=id;
   rememberOwnedStore(id);
@@ -1616,11 +1653,72 @@ async function generateFamilyInvite() {
  
 // V1.7: administração de produtos compartilhados. Não altera pedidos ou produtos locais.
 let remoteEditId=null,remoteBusy=false,remoteMessage='';
+function remoteArchiveControlsDisabled(){
+  return Boolean(inviteTokenFromURL||!adminAccessToken||!ACTIVE_STORE_ID||remoteBusy||adminAuthOperation||
+    adminOrderAction||onlineStoreBusy||inviteBusy||remoteStockPending()||remoteStatus!=='ready');
+}
+function remoteArchivedHTML(){
+  if(remoteArchivedStatus==='loading')return '<p class="muted">Consultando produtos arquivados...</p>';
+  if(remoteArchivedStatus==='error')return '<p class="inline-warn">Não foi possível consultar os produtos arquivados. Atualize a lista online.</p>';
+  if(remoteArchivedStatus!=='ready')return '';
+  const locked=remoteArchiveControlsDisabled()||remoteEditId!==null;
+  const cards=remoteArchivedProducts.map(p=>`<div class="item"><div class="pic">📦</div><div class="grow"><b>${escapeHTML(p.name)}</b><small>${money(p.price)} · Estoque: ${escapeHTML(p.stock)}</small></div><button class="product-action" ${locked?'disabled':''} onclick="confirmRemoteProductActive(${Number(p.id)},true)">Reativar</button></div>`).join('');
+  return `<details style="margin:16px 0" ${remoteArchivedExpanded?'open':''} ontoggle="if(this.isConnected)remoteArchivedExpanded=this.open"><summary style="font-weight:800;cursor:pointer">📁 Produtos arquivados (${remoteArchivedProducts.length})</summary><div style="margin-top:10px">${remoteEditId!==null?'<p class="muted">Conclua ou cancele a edição antes de reativar produtos.</p>':''}${cards||'<p class="muted">Nenhum produto arquivado.</p>'}</div></details>`;
+}
+function confirmRemoteProductActive(id,active){
+  if(remoteArchiveControlsDisabled()||!Number.isSafeInteger(id)||id<1||typeof active!=='boolean')return;
+  if(active&&(remoteArchivedStatus!=='ready'||remoteEditId!==null))return;
+  if(!active&&Number(remoteEditId)!==id)return;
+  const product=(active?remoteArchivedProducts:remoteProducts).find(p=>Number(p.id)===id);
+  if(!product)return;
+  const generation=adminSessionGeneration, storeId=ACTIVE_STORE_ID;
+  askConfirm('📦',active?'Reativar produto?':'Arquivar produto?',
+    active?`"${product.name}" voltará à vitrine com seu estoque e preço atuais.`:
+      `"${product.name}" sairá da vitrine. O estoque e o histórico serão preservados. Alterações não salvas neste formulário serão descartadas.`,
+    active?'Sim, reativar':'Sim, arquivar','Voltar',
+    ()=>setRemoteProductActive(id,active,generation,storeId));
+}
+async function setRemoteProductActive(id,active,generation,storeId){
+  const current=()=>!inviteTokenFromURL&&Boolean(adminAccessToken)&&generation===adminSessionGeneration&&storeId===ACTIVE_STORE_ID;
+  if(!current()||remoteArchiveControlsDisabled()||!Number.isSafeInteger(id)||id<1||typeof active!=='boolean')return;
+  if(active&&(remoteArchivedStatus!=='ready'||remoteEditId!==null))return;
+  if(!active&&Number(remoteEditId)!==id)return;
+  if(!(active?remoteArchivedProducts:remoteProducts).some(p=>Number(p.id)===id))return;
+  remoteBusy=true;remoteMessage=active?'Reativando produto...':'Arquivando produto...';render();
+  try{
+    const client=initializeSupabaseClient();
+    const {data:session,error:sessionError}=await client.auth.getSession();
+    if(!current())return;
+    if(sessionError||session.session?.user?.id!==ADMIN_USER_ID)throw new Error('Sessão administrativa inválida');
+    const {data,error}=await client.rpc('set_owned_product_active',{
+      p_store_id:storeId,p_product_id:id,p_is_active:active
+    }).abortSignal(AbortSignal.timeout(15000));
+    if(!current())return;
+    if(error){
+      if(error.code==='P0001'&&error.message==='Limite de produtos atingido')
+        remoteMessage='Não foi possível reativar: limite de 100 produtos ativos atingido.';
+      else if(error.code==='P0001'&&error.message==='Produto com este nome ja existe')
+        remoteMessage='Não foi possível reativar: já existe um produto ativo com esse nome.';
+      else remoteMessage='Alteração sem confirmação. Confira a lista atualizada antes de tentar novamente.';
+    }else if(data===true){
+      remoteMessage=active?'✅ Produto reativado!':'✅ Produto arquivado!';
+      if(!active)remoteEditId=null;
+    }else remoteMessage='Alteração sem confirmação. Confira a lista atualizada antes de tentar novamente.';
+  }catch(e){
+    if(current())remoteMessage='Alteração sem confirmação. Confira a lista atualizada antes de tentar novamente.';
+  }finally{
+    if(current()){
+      remoteArchivedExpanded=true;
+      await loadRemoteProducts();
+      if(current()){remoteBusy=false;render();}
+    }
+  }
+}
 function remoteAdminHTML(){
  if(!adminAccessToken||!ACTIVE_STORE_ID)return '<div class="card"><h2>☁️ Produtos compartilhados</h2><p class="muted">'+escapeHTML(adminAccessToken?(ownedStores.length?'Selecione sua lojinha acima para cadastrar e editar produtos online.':accountNotice||'Nenhuma lojinha disponível.'):'Entre como administrador acima para cadastrar e editar produtos online.')+'</p></div>';
  const list=remoteProducts.map(p=>`<div class="item"><div class="pic">📦</div><div class="grow"><b>${escapeHTML(p.name)}</b><small>${money(p.price)} · Estoque: ${p.stock}</small></div><button class="product-action" onclick="remoteStartEdit(${Number(p.id)})">Editar ›</button></div>`).join('');
- const editing=remoteProducts.find(p=>p.id===remoteEditId);
- return `<section class="card"><h2>☁️ Produtos compartilhados</h2><p class="muted">Esses produtos aparecem na vitrine de todos os aparelhos. ${ONLINE_ORDER_ENABLED?'Pedidos online habilitados.':'Envio de pedidos online temporariamente indisponível.'}</p><p id="remote-admin-message" class="note" role="status">${escapeHTML(remoteMessage||'As fotos ainda não são enviadas para o Supabase nesta etapa.')}</p>${remoteStatus==='loading'?'<p class="muted">Carregando produtos...</p>':remoteStatus==='error'?'<p class="inline-warn">Falha ao carregar produtos online. Não cadastre novamente antes de conferir.</p>':list||'<p class="muted">Nenhum produto ativo online.</p>'}<button class="button secondary" onclick="loadRemoteProducts()">🔄 Atualizar lista online</button><h2 style="margin-top:22px">${editing?'Editar produto online':'Novo produto online'}</h2><div class="field"><label for="remote-name">Nome</label><input id="remote-name" maxlength="80" value="${editing?escapeHTML(editing.name):''}" placeholder="Ex.: Suco de uva"></div><div class="field"><label for="remote-price">Preço de brincadeira (R$)</label><input id="remote-price" type="number" min="0" max="999999" step="0.01" value="${editing?editing.price:''}"></div>${editing?'':`<div class="field"><label for="remote-stock">Estoque</label><input id="remote-stock" type="number" min="0" max="999999" step="1" value="${editing?editing.stock:0}"></div>`}<button class="button" id="remote-save" onclick="remoteSave()" ${remoteBusy||remoteStockPending()?'disabled':''}>💾 ${editing?'Salvar alterações online':'Cadastrar online'}</button>${editing?'<button class="button secondary" onclick="remoteCancelEdit()">Cancelar edição</button>':''}${remoteStockHTML(editing)}<p class="tiny">O cadastro local abaixo não é alterado automaticamente.</p></section>`;
+ const editing=remoteProducts.find(p=>Number(p.id)===remoteEditId);
+ return `<section class="card"><h2>☁️ Produtos compartilhados</h2><p class="muted">Esses produtos aparecem na vitrine de todos os aparelhos. ${ONLINE_ORDER_ENABLED?'Pedidos online habilitados.':'Envio de pedidos online temporariamente indisponível.'}</p><p id="remote-admin-message" class="note" role="status">${escapeHTML(remoteMessage||'As fotos ainda não são enviadas para o Supabase nesta etapa.')}</p>${remoteStatus==='loading'?'<p class="muted">Carregando produtos...</p>':remoteStatus==='error'?'<p class="inline-warn">Falha ao carregar produtos online. Não cadastre novamente antes de conferir.</p>':list||'<p class="muted">Nenhum produto ativo online.</p>'}${remoteArchivedHTML()}<button class="button secondary" ${remoteBusy?'disabled':''} onclick="loadRemoteProducts()">🔄 Atualizar lista online</button><h2 style="margin-top:22px">${editing?'Editar produto online':'Novo produto online'}</h2><div class="field"><label for="remote-name">Nome</label><input id="remote-name" maxlength="80" value="${editing?escapeHTML(editing.name):''}" placeholder="Ex.: Suco de uva"></div><div class="field"><label for="remote-price">Preço de brincadeira (R$)</label><input id="remote-price" type="number" min="0" max="999999" step="0.01" value="${editing?editing.price:''}"></div>${editing?'':`<div class="field"><label for="remote-stock">Estoque</label><input id="remote-stock" type="number" min="0" max="999999" step="1" value="${editing?editing.stock:0}"></div>`}<button class="button" id="remote-save" onclick="remoteSave()" ${remoteBusy||remoteStockPending()?'disabled':''}>💾 ${editing?'Salvar alterações online':'Cadastrar online'}</button>${editing?'<button class="button secondary" onclick="remoteCancelEdit()">Cancelar edição</button>':''}${remoteStockHTML(editing)}${editing?`<button class="button secondary" ${remoteArchiveControlsDisabled()?'disabled':''} onclick="confirmRemoteProductActive(${Number(editing.id)},false)">📁 Arquivar produto</button>`:''}<p class="tiny">O cadastro local abaixo não é alterado automaticamente.</p></section>`;
 }
 function remoteStartEdit(id){if(remoteBusy)return;remoteEditId=id;remoteMessage='';render();document.getElementById('remote-name')?.focus()}
 function remoteCancelEdit(){if(remoteBusy)return;remoteEditId=null;remoteMessage='';render()}
@@ -1667,6 +1765,7 @@ async function remoteSave() {
   }
 
   const button = document.getElementById('remote-save');
+  let saved=false;
   remoteBusy = true;
 
   if (button) {
@@ -1715,6 +1814,7 @@ async function remoteSave() {
       throw new Error('Não foi possível confirmar a gravação. Atualize a lista antes de tentar novamente.');
     }
 
+    saved=true;
     remoteEditId = null;
     remoteMessage = '✅ Produto salvo no Supabase!';
 
@@ -1735,6 +1835,7 @@ async function remoteSave() {
   
     if (isCurrentSession()) {
       remoteBusy = false;
+      if(saved)render();
 
       const currentButton = document.getElementById('remote-save');
 
