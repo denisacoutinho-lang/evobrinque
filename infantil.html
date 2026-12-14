@@ -68,6 +68,987 @@ form.details label{margin-top:12px}.stockbox{background:#f2f7ff;padding:14px;bor
 .order-pagination{display:flex;justify-content:space-between;align-items:center;gap:10px;padding-top:12px}
 .order-pagination button{width:auto;margin:0;padding:12px;font-size:13px}
 .order-pagination span{font-size:12px;color:#64769c}
+/* 695.11.15 — fotos online */
+.child-photo-thumb{width:55px;height:55px;flex:0 0 55px;display:grid;place-items:center;background:#eaf2fb;border-radius:12px;font-size:27px;overflow:hidden}
+.child-photo-thumb img{width:100%;height:100%;object-fit:cover}
+.product-info{flex:1;min-width:0}
+.child-photo-dialog{width:min(440px,calc(100% - 26px));max-height:90dvh;overflow:auto;border:0;border-radius:22px;padding:20px;color:var(--navy);box-shadow:0 10px 45px #102c5c44}
+.child-photo-dialog::backdrop{background:#102c5c99}
+.child-photo-preview{height:170px;width:100%;display:flex;align-items:center;justify-content:center;background:#f2f7ff;border-radius:15px;font-size:48px;overflow:hidden}
+.child-photo-preview img{width:100%;height:100%;object-fit:contain}
+[hidden]{display:none!important}
+</style>
+<script src="product-photos.js?v=695.11.10"></script>
+</head>
+<body>
+<main>
+<div class="brand">🛒 Evo<span>brinque</span></div>
+<div class="tag">BRINCAR · APRENDER · CRESCER</div>
+<section class="card" id="entry" aria-labelledby="entry-title">
+<h1 id="entry-title">🔑 Minha lojinha</h1>
+<p id="entry-help"></p>
+<form id="pin-form" hidden>
+<label for="pin">Digite seu PIN</label>
+<input id="pin" type="password" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" autocomplete="off" required aria-describedby="entry-help">
+<button type="submit" id="enter">Entrar na minha lojinha</button>
+</form>
+<p id="entry-notice" class="note" role="status" aria-live="polite" hidden></p>
+<button type="button" class="secondary" id="forget" hidden>Remover autorização deste aparelho</button>
+</section>
+<section id="dashboard" hidden>
+<div class="card hero">
+<div class="symbol" id="shop-symbol"></div>
+<h1 id="shop-name"></h1>
+<p id="welcome"></p>
+<p id="shop-state"></p>
+</div>
+
+<div class="card" id="action-message" hidden>
+<p id="action-notice" class="note" role="status" aria-live="polite" hidden></p>
+<div id="pending-panel" hidden>
+<p>Não conseguimos confirmar a operação. Tente confirmar a mesma solicitação; não inicie outra movimentação até receber o resultado.</p>
+<button id="retry-action" type="button">Confirmar operação novamente</button>
+</div>
+</div>
+
+<section id="home-panel" class="card">
+<h2>Minha lojinha</h2>
+<button id="store-toggle" type="button" class="accent" data-work></button>
+<button id="products-open" type="button" class="secondary" data-work>📦 Meus produtos</button>
+<button id="orders-open" type="button" class="secondary" data-work>🛒 Meus pedidos</button>
+<p id="orders-indicator" class="subtle" role="status" aria-live="polite">Consultando pedidos...</p>
+</section>
+
+<section id="products-panel" class="card" hidden>
+<div class="row"><h2>📦 Meus produtos</h2><button id="products-back" class="small secondary" data-work type="button">← Voltar</button></div>
+<p>Altere os produtos da sua lojinha e acompanhe o estoque.</p>
+<div class="actions">
+<button id="new-product" type="button" data-work>＋ Novo produto</button>
+<button id="refresh-products" type="button" class="secondary" data-work>🔄 Atualizar</button>
+</div>
+<p id="products-loading" class="note" hidden>Carregando produtos...</p>
+<div id="products-data" hidden>
+<h3 class="section-title" id="active-heading">Produtos ativos</h3>
+<div id="active-products"></div>
+<details id="archived-details">
+<summary id="archive-summary">📁 Produtos arquivados</summary>
+<div id="archived-products"></div>
+</details>
+</div>
+</section>
+
+<section id="orders-panel" class="card" hidden>
+<div class="row"><h2>🛒 Meus pedidos</h2><button id="orders-back" class="small secondary" data-work type="button">← Voltar</button></div>
+<p>Prepare e entregue os pedidos de brincadeira da sua lojinha.</p>
+<div class="order-tabs" aria-label="Situação dos pedidos">
+<button id="order-tab-pending" aria-pressed="true" type="button" data-work>Novos</button>
+<button id="order-tab-preparing" aria-pressed="false" type="button" data-work>Preparando</button>
+<button id="order-tab-delivered" aria-pressed="false" type="button" data-work>Entregues</button>
+<button id="order-tab-cancelled" aria-pressed="false" type="button" data-work>Cancelados</button>
+</div>
+<button id="orders-refresh" class="secondary" data-work type="button">🔄 Atualizar pedidos</button>
+<p id="orders-loading" role="status" class="note" hidden>Carregando pedidos...</p>
+<div id="orders-data" hidden>
+<div id="orders-list"></div>
+<div class="order-pagination">
+<button id="orders-prev" class="secondary" type="button" data-work hidden>← Anterior</button>
+<span id="orders-page"></span>
+<button id="orders-next" class="secondary" type="button" data-work hidden>Próxima →</button>
+</div>
+</div>
+</section>
+
+<section id="editor-panel" class="card" hidden>
+<div class="row"><h2 id="editor-heading"></h2><button id="editor-back" class="small secondary" data-work type="button">← Voltar</button></div>
+<form id="product-form" class="details">
+<label for="product-name">Nome do produto</label>
+<input id="product-name" type="text" maxlength="80" required data-work>
+<label for="product-price">Preço de brincadeira (R$)</label>
+<input id="product-price" type="text" inputmode="decimal" maxlength="12" placeholder="Ex.: 5,00" required data-work>
+<div id="initial-stock-field" hidden>
+<label for="product-initial-stock">Estoque inicial</label>
+<input id="product-initial-stock" type="text" inputmode="numeric" maxlength="6" data-work>
+</div>
+<button id="product-save" type="submit" data-work>💾 Salvar produto</button>
+</form>
+<div id="child-photo-management" hidden>
+<button id="manage-product-photo" type="button" class="secondary" data-work>📷 Gerenciar foto</button>
+<p class="subtle">A foto é salva separadamente do nome e preço.</p>
+</div>
+<p id="child-new-photo-hint" class="subtle" hidden>Depois de salvar o produto, toque em Editar para adicionar uma foto.</p>
+<div id="stock-management" hidden>
+<div class="stockbox">
+<p>Estoque atual</p>
+<div id="product-stock-value"></div>
+<p>Para mudar o estoque, use uma das opções abaixo.</p>
+</div>
+<form id="replenish-form" class="details stockbox">
+<h3>📦 Repor estoque</h3>
+<p>Quantas unidades chegaram? Vamos somar ao estoque atual.</p>
+<label for="replenish-qty">Quantidade recebida</label>
+<input id="replenish-qty" type="text" inputmode="numeric" maxlength="6" required data-work>
+<button type="submit" data-work>Adicionar ao estoque</button>
+</form>
+<form id="correct-form" class="details stockbox">
+<h3>✏️ Corrigir estoque</h3>
+<p>Conte as unidades e informe o total que existe agora.</p>
+<label for="correct-qty">Novo total de unidades</label>
+<input id="correct-qty" type="text" inputmode="numeric" maxlength="6" required data-work>
+<button class="secondary" type="submit" data-work>Confirmar novo total</button>
+</form>
+<button id="archive-product" type="button" class="danger" data-work>📁 Arquivar produto</button>
+</div>
+</section>
+<button class="secondary" id="logout" type="button">Sair da lojinha</button>
+</section>
+<section id="checking" class="card" hidden>
+<h2>Verificando acesso...</h2>
+<p>Se a conexão estiver indisponível, tente novamente.</p>
+<button id="retry" type="button">Verificar novamente</button>
+<button id="cancel-check" type="button" class="secondary">Sair da lojinha</button>
+</section>
+<p class="foot">EVOBRINQUE · Pedidos de brincadeira · Sem compras reais</p>
+</main>
+<script>
+(() => {
+'use strict';
+const URL_BASE='https://qulltcckmrkawsyxbfux.supabase.co';
+const PUBLIC_KEY='sb_publishable_ms3LdQ7ogy3do2kuoFnn_g_408wYs3t';
+const DEVICE_STORAGE='evobrinque_child_device_v1';
+const colors=['#1684ed','#ed579d','#18b76b','#ffbd2e','#9459e9','#f16c37'];
+const icons=['🧸','🚀','⚽','⭐','🎮','🌈'];
+const el=id=>document.getElementById(id);
+const isToken=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
+const validId=n=>Number.isSafeInteger(n)&&n>0;
+const int=n=>Number.isSafeInteger(n)&&n>=0;
+const fmt=new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'});
+const money=n=>fmt.format(n);
+function storedDevice(){
+  try{const v=localStorage.getItem(DEVICE_STORAGE);return isToken(v)?v:null;}catch{return null;}
+}
+let deviceKey=receivedDeviceKey||storedDevice();
+let sessionToken=null, sessionExpiry=0, epoch=0, busy=false, checking=false, actionBusy=false;
+let shop=null, products=[], productsReady=false, view='home', editor=null, pending=null;
+let actionText='', actionKind='';
+// 695.11.15 — fotos compartilhadas no acesso infantil.
+// A sessao infantil nunca e armazenada no navegador.
+let childPhotos={scope:null,signature:'',status:'idle',items:new Map(),expiresAt:0,request:0};
+let childPhotoDialog=null,photoMutationBusy=false;
+
+function childPhotoContext(){
+  if(!window.EvoPhotos||!sessionToken||!shop||!validId(shop.store_id)||Date.now()>=sessionExpiry)return null;
+  return {key:epoch+':'+shop.store_id,
+    config:{mode:'child',storeId:shop.store_id,publishableKey:PUBLIC_KEY,token:sessionToken}};
+}
+function clearChildPhotos(){
+  if(childPhotoDialog)childPhotoDialog.dispose();
+  photoMutationBusy=false;
+  childPhotos={scope:null,signature:'',status:'idle',items:new Map(),expiresAt:0,request:childPhotos.request+1};
+}
+function synchronizeChildPhotoContext(){
+  const context=childPhotoContext();
+  const key=context?.key||null;
+  if(childPhotos.scope!==key){
+    clearChildPhotos();
+    childPhotos.scope=key;
+  }
+  if(childPhotoDialog&&childPhotoDialog.scope!==key)childPhotoDialog.dispose();
+  return context;
+}
+function childPhotoSlot(productId){
+  const slot=document.createElement('div');
+  slot.className='child-photo-thumb';slot.dataset.childPhotoId=String(productId);
+  slot.textContent='📦';return slot;
+}
+function paintChildPhotos(){
+  const context=synchronizeChildPhotoContext();
+  const map=context&&productsReady&&childPhotos.scope===context.key?childPhotos.items:null;
+  const eligible=new Set(products.map(p=>p.id));
+  for(const slot of document.querySelectorAll('[data-child-photo-id]')){
+    const id=Number(slot.dataset.childPhotoId);
+    const photo=eligible.has(id)?map?.get(id):null;
+    const url=photo?.url&&photo.expiresAt>Date.now()?photo.url:null;
+    const existing=slot.querySelector('img');
+    if(url&&existing&&existing.getAttribute('src')===url)continue;
+    if(!url){if(existing||slot.textContent!=='📦')slot.textContent='📦';continue;}
+    const image=document.createElement('img');
+    image.alt='';image.loading='lazy';image.decoding='async';image.referrerPolicy='no-referrer';
+    image.addEventListener('error',()=>{if(image.parentElement===slot)slot.textContent='📦';},{once:true});
+    image.src=url;slot.replaceChildren(image);
+  }
+}
+async function loadChildPhotos({force=false}={}){
+  const context=synchronizeChildPhotoContext();
+  if(!context||!productsReady||view!=='products'){paintChildPhotos();return;}
+  const ids=[...new Set(products.map(p=>p.id).filter(validId))].sort((a,b)=>a-b);
+  const signature=ids.join(',');
+  const state=childPhotos;
+  if(!ids.length){
+    childPhotos={scope:context.key,signature,status:'ready',items:new Map(),expiresAt:Date.now()+120000,request:state.request+1};
+    paintChildPhotos();return;
+  }
+  if(!force&&state.signature===signature&&(state.status==='loading'||
+     (state.status==='ready'&&state.expiresAt>Date.now()+30000))){paintChildPhotos();return;}
+  const request=state.request+1;
+  childPhotos={...state,scope:context.key,signature,status:'loading',request};
+  const current=()=>childPhotos.request===request&&childPhotoContext()?.key===context.key;
+  try{
+    const items=await window.EvoPhotos.client(context.config).list(ids);
+    if(!current())return;
+    const expiresAt=items.size?Math.min(...Array.from(items.values(),p=>p.expiresAt)):Date.now()+120000;
+    childPhotos={scope:context.key,signature,status:'ready',items,expiresAt,request};
+  }catch{
+    if(!current())return;
+    childPhotos={scope:context.key,signature,status:'error',items:new Map(),expiresAt:0,request};
+  }
+  if(current())paintChildPhotos();
+}
+
+function openChildProductPhoto(){
+  if(!canAct()||!editor||!editor.is_active||!window.EvoPhotos||childPhotoDialog)return;
+  const context=synchronizeChildPhotoContext();
+  if(!context)return;
+  const id=editor.id;
+  const modal=document.createElement('dialog');
+  modal.className='child-photo-dialog';
+  modal.setAttribute('aria-labelledby','child-photo-title');
+  // Estrutura estatica; o nome do produto e inserido como texto.
+  modal.innerHTML=`<h2 id="child-photo-title">📷 Foto do produto</h2>
+    <p id="child-photo-name"></p>
+    <div id="child-photo-preview" class="child-photo-preview">📦</div>
+    <p id="child-photo-message" class="note" role="status" aria-live="polite">Consultando foto...</p>
+    <p>Fotografe só o produto. Não mostre pessoas, endereços ou informações pessoais.</p>
+    <div class="actions">
+      <button class="secondary" id="child-photo-camera" type="button">📷 Tirar foto</button>
+      <button class="secondary" id="child-photo-gallery" type="button">🖼️ Galeria</button>
+    </div>
+    <input id="child-photo-camera-input" type="file" accept="image/*" capture="environment" hidden>
+    <input id="child-photo-gallery-input" type="file" accept="image/*" hidden>
+    <button id="child-photo-save" type="button" hidden>💾 Salvar foto online</button>
+    <button class="secondary" id="child-photo-discard" type="button" hidden>Descartar seleção</button>
+    <button class="danger" id="child-photo-remove" type="button" hidden>Remover foto</button>
+    <button class="secondary" id="child-photo-refresh" type="button">🔄 Atualizar foto</button>
+    <button class="secondary" id="child-photo-close" type="button">Fechar</button>`;
+  const get=name=>modal.querySelector('#child-photo-'+name);
+  get('name').textContent=editor.name;
+  let disposed=false,busy=false,ready=false,photo=null,draft=null;
+  const active=()=>!disposed&&childPhotoContext()?.key===context.key&&view==='editor'&&editor?.id===id;
+  const dispose=()=>{
+    if(disposed)return;
+    disposed=true;draft=null;photo=null;
+    if(childPhotoDialog?.dispose===dispose){childPhotoDialog=null;photoMutationBusy=false;}
+    try{if(modal.open)modal.close();}catch{}
+    modal.remove();
+  };
+  const message=text=>{if(active())get('message').textContent=text;};
+  function preview(){
+    if(!active())return;
+    const target=get('preview');
+    const src=draft?.preview||(photo?.url&&photo.expiresAt>Date.now()?photo.url:null);
+    if(!src){target.textContent='📦';return;}
+    const img=document.createElement('img');img.alt=draft?'Prévia da foto selecionada':'Foto atual do produto';
+    img.referrerPolicy='no-referrer';img.decoding='async';
+    img.addEventListener('error',()=>{if(img.parentElement===target)target.textContent='📦';},{once:true});
+    img.src=src;target.replaceChildren(img);
+  }
+  function controls(){
+    if(!active())return;
+    const blocked=busy||checking||actionBusy||!!pending||!navigator.onLine;
+    for(const name of ['camera','gallery','camera-input','gallery-input'])get(name).disabled=blocked||!ready;
+    get('save').hidden=!draft;get('save').disabled=blocked||!ready||!draft;
+    get('discard').hidden=!draft;get('discard').disabled=busy;
+    get('remove').hidden=Boolean(draft)||!photo?.path;get('remove').disabled=blocked||!ready||!photo?.path;
+    get('refresh').disabled=blocked;get('close').disabled=busy;
+  }
+  childPhotoDialog={scope:context.key,dispose,controls};
+  modal.addEventListener('close',dispose);
+  modal.addEventListener('cancel',event=>{if(busy)event.preventDefault();});
+  function client(){
+    const now=childPhotoContext();
+    if(!active()||!now)throw new Error('Sua sessão terminou.');
+    return window.EvoPhotos.client(now.config);
+  }
+  async function refresh(success=''){
+    ready=false;draft=null;controls();
+    message(success?success+' Consultando foto atual...':'Consultando foto atual...');
+    try{
+      const rows=await client().list([id]);
+      if(!active())return;
+      photo=rows.get(id)||null;
+      if(!photo)throw new Error('Produto indisponível.');
+      ready=true;preview();
+      message(success||(!photo.path?'Nenhuma foto cadastrada.':
+        photo.url?'Foto atual da lojinha.':'Foto cadastrada. Atualize para visualizar ou substituir.'));
+    }catch(error){
+      if(active()){
+        photo=null;ready=false;preview();
+        message((success?success+' ':'')+'Não foi possível consultar a foto. Atualize antes de alterar.');
+        if(error.status===401||error.status===403)void refreshContext();
+      }
+    }finally{if(active())controls();}
+  }
+  async function prepare(input){
+    const file=input.files?.[0];input.value='';
+    if(!file||!active()||!ready||busy)return;
+    busy=true;controls();message('Preparando foto...');
+    try{
+      const image=await window.EvoPhotos.prepareImage(file);
+      if(!active())return;
+      draft=image;preview();message('Confira a foto e toque em Salvar foto online.');
+    }catch(error){
+      if(active()){draft=null;preview();message(error.message||'Não foi possível preparar a foto.');}
+    }finally{if(active()){busy=false;controls();}}
+  }
+  async function mutate(action){
+    if(!active()||!ready||busy||!photo||checking||actionBusy||pending||!navigator.onLine)return;
+    if(action==='upload'&&!draft)return;
+    if(action==='remove'&&(!photo.path||!confirm('Remover a foto deste produto? O estoque não será alterado.')))return;
+    const previous=photo.path,base64=draft?.base64;
+    busy=true;photoMutationBusy=true;updateControls();controls();
+    message(action==='upload'?'Enviando foto...':'Removendo foto...');
+    try{
+      if(action==='upload')await client().upload(id,previous,base64);
+      else await client().remove(id,previous);
+      if(!active())return;
+      await refresh(action==='upload'?'✅ Foto salva!':'✅ Foto removida!');
+    }catch(error){
+      if(!active())return;
+      draft=null;photo=null;ready=false;preview();
+      message(error.message||'Alteração sem confirmação. Atualize a foto antes de tentar novamente.');
+      if(error.status===401||error.status===403)void refreshContext();
+    }finally{
+      if(active()){
+        busy=false;photoMutationBusy=false;
+        // A lista sera consultada ao voltar; nenhuma foto fica persistida no navegador.
+        childPhotos={scope:context.key,signature:'',status:'idle',items:new Map(),expiresAt:0,request:childPhotos.request+1};
+        updateControls();controls();
+      }
+    }
+  }
+  get('camera').addEventListener('click',()=>{if(active()&&!busy&&!checking&&ready)get('camera-input').click();});
+  get('gallery').addEventListener('click',()=>{if(active()&&!busy&&!checking&&ready)get('gallery-input').click();});
+  get('camera-input').addEventListener('change',event=>void prepare(event.currentTarget));
+  get('gallery-input').addEventListener('change',event=>void prepare(event.currentTarget));
+  get('save').addEventListener('click',()=>void mutate('upload'));
+  get('remove').addEventListener('click',()=>void mutate('remove'));
+  get('discard').addEventListener('click',()=>{if(active()&&!busy){draft=null;preview();message(photo?.path?'Foto atual da lojinha.':'Nenhuma foto cadastrada.');controls();}});
+  get('refresh').addEventListener('click',async()=>{if(!active()||busy||checking)return;busy=true;controls();await refresh();if(active()){busy=false;controls();}});
+  get('close').addEventListener('click',()=>{if(!busy)dispose();});
+  try{
+    document.body.append(modal);modal.showModal();busy=true;controls();
+    void refresh().finally(()=>{if(active()){busy=false;controls();}});
+  }catch{dispose();showAction('Não foi possível abrir a foto.','error');}
+}
+
+const orderTabs={pending:'Novos',preparing:'Preparando',delivered:'Entregues',cancelled:'Cancelados'};
+const orderPageSize=20;
+let orderTab='pending', orderRows=[], orderCounts=null, ordersReady=false, orderCursor=null, orderTrail=[], orderMore=false;
+
+function notice(text,error=false){
+  el('entry-notice').textContent=text;
+  el('entry-notice').className='note'+(error?' error':'');
+  el('entry-notice').hidden=!text;
+}
+function showAction(text='',kind=''){
+  actionText=text;actionKind=kind;renderNotice();
+}
+function renderNotice(){
+  el('action-notice').textContent=actionText;
+  el('action-notice').className='note'+(actionKind?' '+actionKind:'');
+  el('action-notice').hidden=!actionText;
+  el('pending-panel').hidden=!pending||actionBusy;
+  el('action-message').hidden=!actionText&&!pending;
+  el('retry-action').textContent=actionBusy?'Confirmando...':'Confirmar operação novamente';
+  el('retry-action').disabled=actionBusy||checking||!sessionToken||!shop;
+}
+function updateControls(){
+  const blocked=actionBusy||photoMutationBusy||!!pending||!shop||!sessionToken;
+  for(const control of document.querySelectorAll('[data-work]')){
+    control.disabled=blocked||(checking&&control.tagName==='BUTTON');
+  }
+  const unavailable=view==='products'&&!productsReady;
+  el('new-product').disabled=blocked||checking||unavailable;
+  el('orders-prev').disabled=blocked||checking||!ordersReady||!orderTrail.length;
+  el('orders-next').disabled=blocked||checking||!ordersReady||!orderMore;
+  el('logout').disabled=actionBusy||photoMutationBusy;
+  el('cancel-check').disabled=actionBusy||photoMutationBusy;
+  el('manage-product-photo').disabled=blocked||checking||!window.EvoPhotos||!editor;
+  childPhotoDialog?.controls();
+  renderNotice();
+}
+function clearShop(){
+  clearChildPhotos();
+  shop=null;products=[];productsReady=false;
+  orderRows=[];orderCounts=null;ordersReady=false;orderMore=false;
+  el('orders-list').replaceChildren();el('orders-data').hidden=true;
+  renderOrderCounts();
+  for(const id of ['shop-symbol','shop-name','welcome','shop-state','store-toggle','active-products','archived-products'])el(id).textContent='';
+  el('products-data').hidden=true;
+  document.documentElement.style.setProperty('--accent','#1684ed');
+}
+function clearSession(){
+  epoch++;sessionToken=null;sessionExpiry=0;checking=false;actionBusy=false;
+  pending=null;editor=null;view='home';orderTab='pending';orderCursor=null;orderTrail=[];
+  showAction();clearShop();
+  el('product-form').reset();el('replenish-form').reset();el('correct-form').reset();
+}
+function showEntry(text='',error=false){
+  clearShop();
+  el('entry').hidden=false;el('dashboard').hidden=true;el('checking').hidden=true;
+  el('pin-form').hidden=!deviceKey;el('forget').hidden=!deviceKey;
+  el('entry-help').textContent=deviceKey?'Digite os seis números do seu PIN para entrar.':'Peça ao seu responsável o link de autorização para abrir sua lojinha neste aparelho.';
+  el('pin').value='';notice(text,error);updateControls();
+}
+async function rpc(name,body){
+  const r=await fetch(URL_BASE+'/rest/v1/rpc/'+name,{
+    method:'POST',headers:{apikey:PUBLIC_KEY,'Content-Type':'application/json','Accept':'application/json'},
+    body:JSON.stringify(body),cache:'no-store',signal:AbortSignal.timeout(12000)
+  });
+  let data;
+  try{data=await r.json();}catch{
+    const err=new Error('resposta não confirmada');err.status=r.status;throw err;
+  }
+  if(!r.ok){
+    const err=new Error('request_failed');
+    err.status=r.status;err.code=typeof data?.code==='string'?data.code:'';
+    err.serverMessage=typeof data?.message==='string'?data.message:'';
+    throw err;
+  }
+  return data;
+}
+function validContext(x){
+  return x&&typeof x.child_id==='string'&&/^[0-9a-f-]{36}$/i.test(x.child_id)&&
+    validId(x.store_id)&&typeof x.display_name==='string'&&x.display_name.length>0&&
+    typeof x.store_name==='string'&&x.store_name.length>0&&
+    typeof x.is_open==='boolean'&&Number.isFinite(Date.parse(x.expires_at));
+}
+function validProduct(p){
+  return p&&validId(p.id)&&typeof p.name==='string'&&p.name.length>0&&
+    typeof p.price==='number'&&Number.isFinite(p.price)&&p.price>=0&&
+    int(p.stock)&&int(p.stock_version)&&typeof p.is_active==='boolean';
+}
+function viewPanels(){
+  el('home-panel').hidden=view!=='home';
+  el('products-panel').hidden=view!=='products';
+  el('editor-panel').hidden=view!=='editor';
+  el('orders-panel').hidden=view!=='orders';
+}
+function displayShop(x){
+  shop=x;
+  synchronizeChildPhotoContext();
+  el('shop-symbol').textContent=(icons.includes(x.theme_icon)?x.theme_icon:'🧸')+' 🏪';
+  el('shop-name').textContent=x.store_name;
+  el('welcome').textContent='Olá, '+x.display_name+'!';
+  el('shop-state').textContent=x.is_open?'🟢 Lojinha aberta':'🔴 Lojinha fechada';
+  el('store-toggle').textContent=x.is_open?'🔒 Fechar lojinha':'🔓 Abrir lojinha';
+  document.documentElement.style.setProperty('--accent',colors.includes(x.theme_color)?x.theme_color:'#1684ed');
+  el('entry').hidden=true;el('checking').hidden=true;el('dashboard').hidden=false;
+  viewPanels();updateControls();
+}
+function showChecking(){
+  clearShop();el('entry').hidden=true;el('dashboard').hidden=true;el('checking').hidden=false;updateControls();
+}
+function appendEmpty(parent,text){
+  const p=document.createElement('p');p.className='empty';p.textContent=text;parent.append(p);
+}
+function productRow(p){
+  const div=document.createElement('article');div.className='product'+(p.is_active?'':' archived');
+  const row=document.createElement('div');row.className='row';
+  const info=document.createElement('div');info.className='product-info';
+  const name=document.createElement('div');name.className='product-name';name.textContent=p.name;
+  const detail=document.createElement('p');
+  detail.textContent=money(p.price)+' · Estoque: '+p.stock;
+  info.append(name,detail);
+  const button=document.createElement('button');button.type='button';button.className='small secondary';button.dataset.work='';
+  button.textContent=p.is_active?'Editar ›':'Reativar';
+  button.setAttribute('aria-label',(p.is_active?'Editar ':'Reativar ')+p.name);
+  button.addEventListener('click',()=>{
+    if(!canAct())return;
+    if(p.is_active){openEditor(p);return;}
+    if(!confirm('Reativar '+p.name+' na sua lojinha?'))return;
+    beginAction('set_child_product_active',{p_product_id:p.id,p_is_active:true},'boolean','Produto reativado!','products');
+  });
+  row.append(childPhotoSlot(p.id),info,button);div.append(row);return div;
+}
+function renderProducts(){
+  const a=el('active-products'),b=el('archived-products');
+  a.replaceChildren();b.replaceChildren();
+  const active=products.filter(p=>p.is_active),archived=products.filter(p=>!p.is_active);
+  el('active-heading').textContent='Produtos ativos ('+active.length+')';
+  el('archive-summary').textContent='📁 Produtos arquivados ('+archived.length+')';
+  for(const p of active)a.append(productRow(p));
+  for(const p of archived)b.append(productRow(p));
+  if(!active.length)appendEmpty(a,'Nenhum produto ativo. Cadastre seu primeiro produto!');
+  if(!archived.length)appendEmpty(b,'Nenhum produto arquivado.');
+  el('products-loading').hidden=true;el('products-data').hidden=!productsReady;
+  paintChildPhotos();updateControls();
+}
+function renderOrderCounts(){
+  const n=orderCounts?.pending_count;
+  el('orders-open').textContent='🛒 Meus pedidos'+(int(n)&&n>0?' ('+n+' novos)':'');
+  el('orders-indicator').textContent=int(n)?(n===0?'Nenhum pedido novo.':n===1?'Você tem 1 pedido novo!':'Você tem '+n+' pedidos novos!'):'Contagem de pedidos indisponível. Abra Meus pedidos para atualizar.';
+  for(const kind of Object.keys(orderTabs)){
+    const tab=el('order-tab-'+kind);
+    tab.textContent=orderTabs[kind]+(orderCounts?' ('+orderCounts[kind+'_count']+')':'');
+    tab.setAttribute('aria-pressed',String(kind===orderTab));
+  }
+}
+function validCounts(rows){
+  return Array.isArray(rows)&&rows.length===1&&rows[0]&&Object.keys(orderTabs).every(k=>int(rows[0][k+'_count']));
+}
+function validOrder(row){
+  return row&&validId(row.order_id)&&typeof row.customer_name==='string'&&row.customer_name.length>0&&
+    row.status===orderTab&&Number.isFinite(Date.parse(row.created_at))&&
+    typeof row.total_amount==='number'&&Number.isFinite(row.total_amount)&&row.total_amount>=0&&
+    Array.isArray(row.items)&&row.items.length>0&&row.items.every(i=>i&&typeof i.product_name==='string'&&
+      validId(i.quantity)&&typeof i.unit_price==='number'&&Number.isFinite(i.unit_price)&&i.unit_price>=0&&
+      typeof i.subtotal==='number'&&Number.isFinite(i.subtotal)&&i.subtotal>=0);
+}
+function orderButton(text,css,callback){
+  const b=document.createElement('button');b.type='button';b.className=css;b.dataset.work='';b.textContent=text;
+  b.addEventListener('click',()=>{if(canAct())callback();});return b;
+}
+function orderCard(row){
+  const card=document.createElement('article');card.className='order-card';
+  const heading=document.createElement('h3');heading.textContent='Pedido #'+row.order_id;
+  const name=document.createElement('p');name.textContent='👤 '+row.customer_name;
+  const date=document.createElement('p');date.className='subtle';date.textContent=new Date(row.created_at).toLocaleString('pt-BR');
+  card.append(heading,name,date);
+  for(const item of row.items){
+    const div=document.createElement('div');div.className='order-item';
+    const info=document.createElement('span');info.textContent=item.quantity+' × '+item.product_name;
+    const value=document.createElement('span');value.textContent=money(item.subtotal);
+    div.append(info,value);card.append(div);
+  }
+  const total=document.createElement('div');total.className='order-total';
+  const label=document.createElement('span');label.textContent='Total de brincadeira';
+  const value=document.createElement('span');value.textContent=money(row.total_amount);
+  total.append(label,value);card.append(total);
+  if(row.status==='pending'||row.status==='preparing'){
+    const target=row.status==='pending'?'preparing':'delivered';
+    card.append(orderButton(target==='preparing'?'🍱 Preparar pedido':'✅ Marcar como entregue','',()=>{
+      if(target==='delivered'&&!confirm('Marcar o pedido #'+row.order_id+' como entregue?'))return;
+      beginAction('update_child_order_status',{p_order_id:row.order_id,p_new_status:target},'boolean',
+        target==='preparing'?'Pedido em preparação!':'Pedido entregue!','orders',target);
+    }));
+    card.append(orderButton('Cancelar pedido','danger',()=>{
+      if(!confirm('Cancelar o pedido #'+row.order_id+'? As unidades voltarão ao estoque.'))return;
+      beginAction('cancel_child_order',{p_order_id:row.order_id},'boolean','Pedido cancelado. Unidades devolvidas ao estoque!','orders','cancelled');
+    }));
+  }
+  return card;
+}
+function renderOrders(){
+  const list=el('orders-list');list.replaceChildren();
+  for(const row of orderRows)list.append(orderCard(row));
+  if(!orderRows.length)appendEmpty(list,'Nenhum pedido nesta situação.');
+  el('orders-page').textContent='Página '+(orderTrail.length+1);
+  el('orders-prev').hidden=!orderTrail.length;
+  el('orders-next').hidden=!orderMore;
+  el('orders-data').hidden=!ordersReady;el('orders-loading').hidden=true;
+  updateControls();
+}
+function resetOrderList(resetPage=true){
+  if(resetPage){orderCursor=null;orderTrail=[];}
+  ordersReady=false;orderRows=[];orderMore=false;
+  el('orders-data').hidden=true;el('orders-loading').hidden=false;
+}
+async function refreshOrders(token,current){
+  const readCounts=rpc('get_child_order_counts',{p_session_token:token});
+  if(view==='home'){
+    try{const rows=await readCounts;if(current()){orderCounts=validCounts(rows)?rows[0]:null;renderOrderCounts();}}
+    catch{if(current()){orderCounts=null;renderOrderCounts();}}
+    return;
+  }
+  if(!ordersReady){el('orders-loading').hidden=false;el('orders-data').hidden=true;}
+  const [counts,listed]=await Promise.allSettled([
+    readCounts,rpc('get_child_orders',{p_session_token:token,p_status:orderTab,p_before_id:orderCursor,p_limit:orderPageSize+1})
+  ]);
+  if(!current())return;
+  orderCounts=counts.status==='fulfilled'&&validCounts(counts.value)?counts.value[0]:null;
+  renderOrderCounts();
+  if(listed.status==='fulfilled'&&Array.isArray(listed.value)&&listed.value.every(validOrder)&&
+     listed.value.length<=orderPageSize+1&&new Set(listed.value.map(x=>x.order_id)).size===listed.value.length){
+    orderMore=listed.value.length>orderPageSize;orderRows=listed.value.slice(0,orderPageSize);ordersReady=true;
+    renderOrders();
+    if(actionText==='Não foi possível carregar os pedidos. Toque em Atualizar pedidos.')showAction();
+  }else{
+    ordersReady=false;orderRows=[];orderMore=false;
+    el('orders-list').replaceChildren();el('orders-data').hidden=true;el('orders-loading').hidden=true;
+    if(!pending)showAction('Não foi possível carregar os pedidos. Toque em Atualizar pedidos.','error');
+  }
+}
+async function refreshContext(){
+  if(!sessionToken||checking||actionBusy)return;
+  if(Date.now()>=sessionExpiry){
+    clearSession();showEntry('Sua sessão terminou. Digite novamente o PIN.',true);return;
+  }
+  checking=true;updateControls();
+  const currentEpoch=epoch, token=sessionToken;
+  const current=()=>epoch===currentEpoch&&sessionToken===token;
+  try{
+    const rows=await rpc('get_child_session_context',{p_session_token:token});
+    if(!current())return;
+    if(!Array.isArray(rows)||rows.length!==1||!validContext(rows[0])||Date.parse(rows[0].expires_at)<=Date.now()){
+      const wasPending=!!pending||photoMutationBusy;
+      clearSession();showEntry(wasPending?
+        'O acesso terminou. Antes de repetir a operação, entre novamente e confira seus pedidos, produtos, fotos e estoque.':
+        'O acesso não está mais disponível. Digite o PIN ou peça ajuda ao responsável.',true);return;
+    }
+    sessionExpiry=Math.min(sessionExpiry,Date.parse(rows[0].expires_at));
+    displayShop(rows[0]);
+    if(view==='home'||view==='orders')await refreshOrders(token,current);
+    if(!current())return;
+    if(view==='products'){
+      const entering=!productsReady;
+      if(!productsReady){el('products-loading').hidden=false;el('products-data').hidden=true;}
+      try{
+        const rowsP=await rpc('get_child_products',{p_session_token:token});
+        if(!current())return;
+        if(!Array.isArray(rowsP)||!rowsP.every(validProduct)||new Set(rowsP.map(p=>p.id)).size!==rowsP.length)throw new Error('lista inválida');
+        products=rowsP;productsReady=true;renderProducts();
+        void loadChildPhotos({force:entering});
+        if(actionText==='Não foi possível carregar os produtos. Toque em Atualizar.')showAction();
+      }catch{
+        if(!current())return;
+        products=[];productsReady=false;el('products-data').hidden=true;el('products-loading').hidden=true;
+        clearChildPhotos();
+        if(!pending)showAction('Não foi possível carregar os produtos. Toque em Atualizar.','error');
+      }
+    }
+  }catch{
+    if(!current())return;
+    const uncertainPhoto=photoMutationBusy;
+    showChecking();
+    if(uncertainPhoto)showAction('A foto pode ter sido salva. Confira a foto atual antes de repetir.','error');
+  }finally{
+    if(current()){checking=false;updateControls();}
+  }
+}
+function canAct(){
+  if(sessionToken&&Date.now()>=sessionExpiry){
+    const wasPending=!!pending||photoMutationBusy;
+    clearSession();showEntry(wasPending?'Sessão terminada. Confira os pedidos, produtos, fotos e estoque depois de entrar novamente antes de repetir a operação.':'Sua sessão terminou. Digite novamente o PIN.',true);
+    return false;
+  }
+  return !!(sessionToken&&shop&&!checking&&!actionBusy&&!photoMutationBusy&&!pending);
+}
+function showView(next,clear=true){
+  view=next;if(clear)showAction();viewPanels();
+  if(next==='products'){
+    // Toda entrada volta a consultar a lista do servidor.
+    productsReady=false;products=[];el('products-data').hidden=true;el('products-loading').hidden=false;
+    refreshContext();
+  }else if(next==='orders'){
+    resetOrderList();renderOrderCounts();refreshContext();
+  }else if(next==='home'){
+    refreshContext();
+  }else updateControls();
+}
+function openEditor(p=null){
+  editor=p?{...p}:null;
+  el('editor-heading').textContent=p?'Editar produto':'Novo produto';
+  el('product-form').reset();el('replenish-form').reset();el('correct-form').reset();
+  el('product-name').value=p?p.name:'';
+  el('product-price').value=p?String(p.price).replace('.',','):'';
+  el('product-initial-stock').value='0';
+  el('product-initial-stock').required=!p;
+  el('initial-stock-field').hidden=!!p;
+  el('stock-management').hidden=!p;
+  el('child-photo-management').hidden=!p;
+  el('child-new-photo-hint').hidden=!!p;
+  el('product-stock-value').textContent=p?String(p.stock)+' un.':'';
+  if(p)el('correct-qty').value=String(p.stock);
+  showView('editor');el('product-name').focus();
+}
+function parsePrice(value){
+  const s=value.trim().replace(',','.');
+  if(!/^\d+(?:\.\d{1,2})?$/.test(s))return null;
+  const n=Number(s);return Number.isFinite(n)&&n>=0&&n<=999999?n:null;
+}
+function parseQuantity(value){
+  const s=value.trim();if(!/^\d{1,6}$/.test(s))return null;
+  const n=Number(s);return int(n)&&n<=999999?n:null;
+}
+function requestId(){
+  try{return crypto.randomUUID();}catch{showAction('Não foi possível preparar a operação. Atualize seu navegador.','error');return null;}
+}
+const messages={
+  'Dados do produto invalidos':'Confira o nome, o preço e o estoque.',
+  'Produto com este nome ja existe':'Já existe um produto ativo com esse nome.',
+  'Limite de produtos atingido':'Sua lojinha já tem 100 produtos ativos.',
+  'Produto indisponivel ou acesso nao autorizado':'Este produto não está disponível. Atualize a lista.',
+  'Produto alterado. Atualize os dados antes de editar':'O produto mudou em outro aparelho. Abra o produto novamente para editar.',
+  'Estoque alterado. Atualize os dados antes de corrigir':'O estoque mudou em outro aparelho. Confira o novo estoque antes de corrigir.',
+  'Produto arquivado':'Este produto está arquivado. Reative antes de movimentar.',
+  'Limite de estoque excedido':'O estoque atingiu o limite permitido.',
+  'Dados de reposicao invalidos':'Informe uma quantidade maior que zero.',
+  'Dados de correcao invalidos':'Informe um total válido de unidades.',
+  'Identificador de movimentacao ja utilizado':'Esta movimentação não pôde ser confirmada. Confira o estoque atualizado.',
+  'Identificador ja utilizado':'Este cadastro não pôde ser confirmado. Confira os produtos.',
+  'Pedido indisponivel ou acesso nao autorizado':'Este pedido não está disponível. Atualize a lista.',
+  'Transicao de status nao permitida':'O pedido já mudou de situação. Atualize a lista.',
+  'Cancelamento nao permitido':'Este pedido não pode mais ser cancelado.',
+  'Pedido sem itens':'Não foi possível cancelar um pedido sem itens.',
+  'Produto indisponivel para devolucao':'Não foi possível devolver o estoque. Peça ajuda ao responsável.',
+  'Status de destino invalido':'Situação do pedido inválida.'
+};
+const stale=new Set(['Produto alterado. Atualize os dados antes de editar','Estoque alterado. Atualize os dados antes de corrigir','Produto indisponivel ou acesso nao autorizado','Produto arquivado','Identificador de movimentacao ja utilizado','Identificador ja utilizado']);
+function beginAction(fn,body,result,success,next,nextOrderTab=null){
+  if(!canAct())return;
+  pending={fn,body,result,success,next,nextOrderTab};
+  showAction();runPending();
+}
+async function runPending(){
+  if(!pending||actionBusy||checking||!sessionToken||!shop)return;
+  if(Date.now()>=sessionExpiry){
+    clearSession();showEntry('Sessão terminada. Entre novamente e confira os pedidos e o estoque antes de repetir a operação.',true);return;
+  }
+  const op=pending, token=sessionToken, currentEpoch=epoch;
+  const current=()=>epoch===currentEpoch&&sessionToken===token&&pending===op;
+  actionBusy=true;showAction('Salvando...');updateControls();
+  let refresh=false;
+  try{
+    const result=await rpc(op.fn,{p_session_token:token,...op.body});
+    if(!current())return;
+    const ok=op.result==='boolean'?result===true:op.result==='id'?validId(result):int(result);
+    if(!ok)throw new Error('unconfirmed');
+    pending=null;editor=null;view=op.next;viewPanels();
+    if(view==='orders'){orderTab=op.nextOrderTab||orderTab;resetOrderList();renderOrderCounts();}
+    if(view==='products'){productsReady=false;products=[];el('products-data').hidden=true;el('products-loading').hidden=false;}
+    showAction(op.success,'success');refresh=true;
+  }catch(error){
+    if(!current())return;
+    if(error.code==='42501'||error.status===401||error.status===403){
+      clearSession();showEntry('Seu acesso não está mais disponível. Entre novamente e confira o estado da lojinha antes de repetir a operação.',true);return;
+    }
+    if(error.status>=400&&error.status<500&&error.status!==408&&error.status!==429){
+      pending=null;
+      const msg=error.serverMessage;
+      showAction(Object.hasOwn(messages,msg)?messages[msg]:'Não foi possível concluir. Confira os dados e atualize a lista.','error');
+      if(op.next==='orders'){view='orders';resetOrderList();viewPanels();}
+      else if(stale.has(msg)){editor=null;view='products';productsReady=false;products=[];el('products-data').hidden=true;viewPanels();}
+      refresh=true;
+    }else{
+      // Perda de resposta: preservar exatamente a mesma solicitação,
+      // incluindo request_id e expectativas de versão. Não gerar outra.
+      showAction('A operação pode ter sido salva. Confirme novamente antes de continuar.','error');refresh=true;
+    }
+  }finally{
+    // Uma queda de conexão pode invalidar a leitura durante a requisição.
+    // Não permitir ações antigas sobre outra sessão.
+    if(sessionToken===token){
+      actionBusy=false;
+      if(epoch!==currentEpoch&&pending===op){
+        showAction('A conexão caiu. Confirme a mesma operação quando voltar.','error');
+        refresh=true;
+      }
+      updateControls();
+      if(refresh&&navigator.onLine)refreshContext();
+    }
+  }
+}
+el('pin-form').addEventListener('submit',async event=>{
+  event.preventDefault();
+  if(busy||sessionToken||!isToken(deviceKey))return;
+  const pin=el('pin').value;
+  if(!/^[0-9]{6}$/.test(pin)){notice('Digite seis números.',true);return;}
+  busy=true;el('pin').disabled=true;el('enter').disabled=true;el('forget').disabled=true;
+  notice('Verificando seu PIN...');
+  try{
+    const rows=await rpc('login_child_device',{p_device_key:deviceKey,p_pin:pin});
+    el('pin').value='';
+    if(!Array.isArray(rows)||rows.length!==1)throw new Error('unexpected');
+    const r=rows[0];
+    if(r.status==='locked'){
+      notice('Muitas tentativas. Aguarde 15 minutos ou peça ao responsável para redefinir o PIN.',true);return;
+    }
+    if(r.status!=='ok'||!isToken(r.session_token)||!Number.isFinite(Date.parse(r.expires_at))||Date.parse(r.expires_at)<=Date.now()){
+      notice('Não foi possível entrar. Confira seu PIN ou peça ao responsável uma nova autorização.',true);return;
+    }
+    clearSession();sessionToken=r.session_token;sessionExpiry=Date.parse(r.expires_at);
+    // Somente a autorização do aparelho fica no navegador; o PIN e a sessão não.
+    try{localStorage.setItem(DEVICE_STORAGE,deviceKey);}catch{}
+    showChecking();await refreshContext();
+  }catch{notice('Não foi possível verificar o acesso. Confira a conexão e tente novamente.',true);}
+  finally{
+    busy=false;el('pin').value='';el('pin').disabled=false;el('enter').disabled=false;el('forget').disabled=false;
+  }
+});
+el('orders-open').addEventListener('click',()=>{if(canAct()){orderTab='pending';showView('orders');}});
+el('orders-back').addEventListener('click',()=>{if(canAct())showView('home');});
+el('orders-refresh').addEventListener('click',()=>{if(canAct())showView('orders');});
+for(const kind of Object.keys(orderTabs)){
+  el('order-tab-'+kind).addEventListener('click',()=>{if(canAct()){orderTab=kind;showView('orders');}});
+}
+el('orders-prev').addEventListener('click',()=>{
+  if(canAct()&&ordersReady&&orderTrail.length){orderCursor=orderTrail.pop();resetOrderList(false);refreshContext();}
+});
+el('orders-next').addEventListener('click',()=>{
+  if(canAct()&&ordersReady&&orderMore&&orderRows.length){
+    orderTrail.push(orderCursor);orderCursor=orderRows[orderRows.length-1].order_id;
+    resetOrderList(false);refreshContext();
+  }
+});
+el('products-open').addEventListener('click',()=>{if(canAct())showView('products');});
+el('products-back').addEventListener('click',()=>{if(canAct())showView('home');});
+el('refresh-products').addEventListener('click',()=>{if(canAct())showView('products');});
+el('new-product').addEventListener('click',()=>{if(canAct()&&productsReady)openEditor();});
+el('editor-back').addEventListener('click',()=>{if(canAct()){editor=null;showView('products');}});
+el('manage-product-photo').addEventListener('click',openChildProductPhoto);
+el('store-toggle').addEventListener('click',()=>{
+  if(!canAct())return;
+  const next=!shop.is_open;
+  if(!next&&!confirm('Fechar a lojinha agora?'))return;
+  beginAction('set_child_store_open',{p_is_open:next},'boolean',next?'Lojinha aberta!':'Lojinha fechada.','home');
+});
+el('product-form').addEventListener('submit',event=>{
+  event.preventDefault();if(!canAct())return;
+  const name=el('product-name').value.trim(),price=parsePrice(el('product-price').value);
+  if(!name||[...name].length>80||price===null){showAction('Informe um nome e um preço válido, com até duas casas decimais.','error');return;}
+  if(editor){
+    beginAction('update_child_product',{
+      p_product_id:editor.id,p_expected_name:editor.name,p_expected_price:editor.price,p_name:name,p_price:price
+    },'boolean','Produto atualizado!','products');
+  }else{
+    const stock=parseQuantity(el('product-initial-stock').value);
+    if(stock===null){showAction('Informe o estoque inicial, de zero a 999999 unidades.','error');return;}
+    const id=requestId();if(!id)return;
+    beginAction('create_child_product',{p_name:name,p_price:price,p_stock:stock,p_request_id:id},'id','Produto cadastrado!','products');
+  }
+});
+el('replenish-form').addEventListener('submit',event=>{
+  event.preventDefault();if(!canAct()||!editor)return;
+  const quantity=parseQuantity(el('replenish-qty').value);
+  if(quantity===null||quantity===0){showAction('Informe quantas unidades chegaram, maior que zero.','error');return;}
+  if(!confirm('Adicionar '+quantity+' unidade(s) ao estoque de '+editor.name+'?'))return;
+  const id=requestId();if(!id)return;
+  beginAction('replenish_child_product_stock',{p_product_id:editor.id,p_quantity:quantity,p_request_id:id},'stock','Estoque reposto!','products');
+});
+el('correct-form').addEventListener('submit',event=>{
+  event.preventDefault();if(!canAct()||!editor)return;
+  const quantity=parseQuantity(el('correct-qty').value);
+  if(quantity===null){showAction('Informe o total de unidades, de zero a 999999.','error');return;}
+  if(!confirm('Corrigir o estoque de '+editor.name+' para '+quantity+' unidade(s)?'))return;
+  const id=requestId();if(!id)return;
+  beginAction('correct_child_product_stock',{
+    p_product_id:editor.id,p_expected_stock:editor.stock,p_expected_version:editor.stock_version,
+    p_new_stock:quantity,p_request_id:id
+  },'stock','Estoque corrigido!','products');
+});
+el('archive-product').addEventListener('click',()=>{
+  if(!canAct()||!editor)return;
+  if(!confirm('Arquivar '+editor.name+'? Ele sairá da vitrine, mas seu estoque e histórico serão preservados.'))return;
+  beginAction('set_child_product_active',{p_product_id:editor.id,p_is_active:false},'boolean','Produto arquivado!','products');
+});
+el('retry-action').addEventListener('click',runPending);
+async function logout(){
+  if(actionBusy||photoMutationBusy)return;
+  const uncertain=!!pending;
+  if(uncertain&&!confirm('Há uma operação sem confirmação. Se sair, confira os pedidos, produtos e estoque antes de repetir. Deseja sair?'))return;
+  const token=sessionToken;clearSession();
+  showEntry(uncertain?'Você saiu. Confira os pedidos, produtos e estoque antes de repetir a operação.':'Você saiu da lojinha.');
+  if(token){try{await rpc('logout_child_session',{p_session_token:token});}catch{}}
+}
+el('logout').addEventListener('click',logout);
+el('cancel-check').addEventListener('click',logout);
+el('retry').addEventListener('click',refreshContext);
+el('forget').addEventListener('click',()=>{
+  if(busy||sessionToken)return;
+  if(!confirm('Remover a autorização deste aparelho? Você precisará de um novo link do responsável.'))return;
+  try{localStorage.removeItem(DEVICE_STORAGE);}catch{}
+  deviceKey=null;showEntry('Autorização removida deste aparelho.');
+});
+window.addEventListener('focus',refreshContext);
+window.addEventListener('online',refreshContext);
+window.addEventListener('offline',()=>{
+  if(sessionToken){const uncertainPhoto=photoMutationBusy;epoch++;checking=false;showChecking();if(uncertainPhoto)showAction('A foto pode ter sido salva. Confira a foto atual antes de repetir.','error');}
+});
+window.addEventListener('beforeunload',event=>{
+  if(pending||photoMutationBusy){event.preventDefault();event.returnValue='';}
+});
+setInterval(refreshContext,30000);
+setInterval(()=>{
+  if(sessionToken&&Date.now()>=sessionExpiry){
+    const wasPending=!!pending||photoMutationBusy;
+    clearSession();showEntry(wasPending?'Sessão terminada. Entre novamente e confira os pedidos, produtos, fotos e estoque antes de repetir a operação.':'Sua sessão terminou. Digite novamente o PIN.',true);
+  }
+},1000);
+showEntry();
+})();
+</script>
+</body>
+</html>
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex,nofollow">
+<title>Evobrinque — Minha lojinha</title>
+<script>
+// O segredo do dispositivo vem no fragmento, que nao e enviado ao servidor web.
+const receivedDeviceKey = (() => {
+  const raw = new URLSearchParams(location.hash.slice(1)).get('device');
+  if (location.hash || location.search) history.replaceState(null, '', location.pathname);
+  return raw && /^[a-f0-9]{64}$/.test(raw) ? raw : null;
+})();
+</script>
+<style>
+:root{--navy:#153178;--blue:#1859c9;--green:#0dbb68;--accent:#1684ed;--bg:#f3f8ff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--navy);font-family:system-ui,-apple-system,Segoe UI,sans-serif}
+main{max-width:520px;min-height:100dvh;margin:auto;padding:20px 16px;background:linear-gradient(#e4f4fc,#fff 70%)}
+.brand{text-align:center;font-size:28px;line-height:1.1;font-weight:900;color:#1684ed}
+.brand span{color:#ed546b}.tag{text-align:center;font-size:10px;font-weight:800;letter-spacing:1.7px;margin:4px 0 24px}
+.card{background:#fff;border-radius:22px;padding:20px;box-shadow:0 6px 22px #24447818;margin-bottom:14px}
+h1{font-size:24px;margin:0 0 12px}h2{font-size:21px;margin:0 0 10px}p{font-size:14px;line-height:1.5;color:#586b8d}
+label{display:block;font-weight:800;margin:18px 0 8px}
+input{width:100%;border:2px solid #dce5f0;border-radius:14px;padding:15px;font:inherit;color:var(--navy);text-align:center;font-size:22px;letter-spacing:.25em}
+button{width:100%;border:0;border-radius:15px;padding:16px;margin-top:12px;font:inherit;font-weight:800;background:var(--green);color:white;cursor:pointer}
+button.secondary{background:#e8f0ff;color:var(--blue)}
+button:disabled{background:#dbe2ec;color:#657592;cursor:not-allowed}
+.note{padding:12px;border-radius:12px;background:#eef6ff;overflow-wrap:anywhere}
+.note.error{background:#fff0f1;color:#a32446}
+.hero{background:linear-gradient(120deg,#e7f4ff,#fff5db);border-top:4px solid var(--accent);text-align:center;padding:25px 16px}
+.symbol{font-size:44px;margin:0 0 8px}
+.foot{text-align:center;font-size:11px;color:#64769c;margin:24px 0}
+
+.hero{padding:20px 16px}.symbol{font-size:38px}.hero p{margin:7px 0}
+button{min-height:48px}button.accent{background:var(--accent);color:#101b30}
+button.danger{background:#fff0f1;color:#a32446}
+button.small{width:auto;padding:10px 14px;margin:0;min-height:42px;border-radius:12px}
+.row{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.row h2{margin:0}.subtle{font-size:13px;color:#64769c}
+.product{border:1px solid #e3edf7;background:#f8fbff;border-radius:16px;padding:12px;margin:9px 0}
+.product-name{font-size:16px;font-weight:850;overflow-wrap:anywhere}
+.product p{margin:5px 0;font-size:13px}.product .row>div{min-width:0}
+.product.archived{background:#f6f7f9}.section-title{margin:20px 0 6px;font-size:17px}
+form.details input{font-size:16px;letter-spacing:normal;text-align:left;padding:12px}
+form.details label{margin-top:12px}.stockbox{background:#f2f7ff;padding:14px;border-radius:16px;margin:14px 0}
+.stockbox h3{font-size:16px;margin:0 0 8px}.stockbox p{margin:6px 0}
+#product-stock-value{font-size:22px;font-weight:900;margin:5px 0}
+#archive-summary{font-weight:800;cursor:pointer;margin-top:14px}
+.note.success{background:#ddf7e8;color:#08683c}
+.empty{padding:12px;background:#f2f7ff;border-radius:12px}
+.actions{display:grid;grid-template-columns:1fr 1fr;gap:10px}.actions button{font-size:14px}
+@media(max-width:360px){main{padding:16px 10px}.card{padding:15px}.actions{grid-template-columns:1fr}}
+
+ .order-tabs{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0}
+.order-tabs button{margin:0;padding:12px 8px;min-height:44px;background:#e8f0ff;color:var(--blue);font-size:14px}
+.order-tabs button[aria-pressed="true"]{background:var(--navy);color:white}
+.order-tabs button:disabled{opacity:.65}
+.order-card{border:1px solid #dfe9f5;background:#f8fbff;border-radius:16px;padding:14px;margin:12px 0}
+.order-card h3{font-size:17px;margin:0;overflow-wrap:anywhere}
+.order-card p{margin:6px 0;overflow-wrap:anywhere}
+.order-item{display:flex;justify-content:space-between;gap:8px;align-items:baseline;border-top:1px solid #e1eaf4;padding:9px 0;font-size:13px}
+.order-item span:first-child{min-width:0;overflow-wrap:anywhere}
+.order-item span:last-child{white-space:nowrap;font-weight:800}
+.order-total{display:flex;justify-content:space-between;gap:8px;padding:10px 0;border-top:1px solid #e1eaf4;font-weight:800}
+.order-pagination{display:flex;justify-content:space-between;align-items:center;gap:10px;padding-top:12px}
+.order-pagination button{width:auto;margin:0;padding:12px;font-size:13px}
+.order-pagination span{font-size:12px;color:#64769c}
 [hidden]{display:none!important}
 </style>
 </head>
