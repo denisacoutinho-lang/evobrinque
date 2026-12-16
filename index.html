@@ -106,6 +106,16 @@
 .evo-photo-dialog [hidden]{display:none!important}
 .evo-photo-preview{height:170px;width:100%;display:flex;align-items:center;justify-content:center;background:#f2f7ff;border-radius:15px;font-size:48px;overflow:hidden}
 .evo-photo-preview img{width:100%;height:100%;object-fit:contain}
+/* 695.12.6 — Resumo de vendas online */
+.online-sales-stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:12px 0 20px}
+.online-sales-stat{background:#eef7fb;border-radius:16px;padding:14px;min-width:0;overflow-wrap:anywhere}
+.online-sales-stat strong{display:block;color:#153178;font-size:24px}
+.online-sales-stat small{display:block;color:#4f6381;font-weight:700;margin-top:4px}
+.online-sales-stat.total{grid-column:1/-1;background:#e1f5e9}
+.online-sales-stat.total strong{font-size:28px;color:#08754c}
+.online-sales-pagination{display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;margin-top:12px}
+.online-sales-pagination .button{width:auto;flex:1;min-width:120px}
+.online-sales-pagination span{font-size:13px;color:#4f6381}
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2"></script>
 <script src="responsible-registration.js"></script>
@@ -142,6 +152,7 @@ function initializeSupabaseClient() {
       adminSessionGeneration++;
       adminAccessToken = null;
       ADMIN_USER_ID=null; ACTIVE_STORE_ID=null; ownedStores=[]; STOCK_PENDING_KEY=''; STOCK_TRACE_KEY='';
+      if(page==='sales')page='home';
       resetAdminOrders();
       adminEmail = ''; accountNotice='';
 
@@ -759,6 +770,7 @@ async function adminLogin(event) {
     render();
     loadRemoteProducts();
     loadAdminOrders();
+    if(page==='sales')void loadAdminSales();
 
   } catch (e) {
     if (!isCurrentAttempt()) return;
@@ -799,6 +811,7 @@ async function adminLogout() {
     adminSessionGeneration++;
     adminAccessToken = null;
       ADMIN_USER_ID=null; ACTIVE_STORE_ID=null; ownedStores=[]; STOCK_PENDING_KEY=''; STOCK_TRACE_KEY='';
+      if(page==='sales')page='home';
       resetAdminOrders();
     adminEmail = '';
 
@@ -892,12 +905,14 @@ async function restoreAdminSession() {
     render();
     loadRemoteProducts();
     loadAdminOrders();
+    if(page==='sales')void loadAdminSales();
 
   } catch (error) {
     if (!isCurrentAttempt()) return;
     accountNotice='Não foi possível confirmar a sessão. Entre novamente.';
     adminAccessToken = null;
       ADMIN_USER_ID=null; ACTIVE_STORE_ID=null; ownedStores=[]; STOCK_PENDING_KEY=''; STOCK_TRACE_KEY='';
+      if(page==='sales')page='home';
       resetAdminOrders();
     adminEmail = '';
     onlineStoreOpen = null;
@@ -1568,6 +1583,7 @@ async function selectOwnedStore(id,initial=false){
   render();
   refreshOwnedStoreTheme();
   await loadOnlineStoreStatus(); loadRemoteProducts(); loadAdminOrders();
+  if(page==='sales')void loadAdminSales();
 }
 
 // Estado da lojinha online, consultado no Supabase.
@@ -2583,7 +2599,7 @@ function localOrdersHTML(){return `<div class="card"><div class="tabs">${['Novos
 let adminOrders=[], adminOrdersStatus='unauthorized', adminOrdersRequest=0, adminOrdersBusy=false, adminOrdersTab='pending';
 let adminOrderAction=null, adminOrderNotice='';
 const adminOrderLabels={pending:'Novos',preparing:'Preparando',delivered:'Entregues',cancelled:'Cancelados'};
-function resetAdminOrders(){adminOrdersRequest++;adminOrders=[];adminOrdersStatus='unauthorized';adminOrdersBusy=false;adminOrdersTab='pending';adminOrderAction=null;adminOrderNotice='';}
+function resetAdminOrders(){resetAdminSales();adminOrdersRequest++;adminOrders=[];adminOrdersStatus='unauthorized';adminOrdersBusy=false;adminOrdersTab='pending';adminOrderAction=null;adminOrderNotice='';}
 function updateAdminOrdersUI(){
   if(page==='orders') {const el=document.getElementById('admin-orders-panel');if(el)el.innerHTML=adminOrdersContent();}
   if(page==='home'){const el=document.getElementById('orders-count');if(el){const n=adminOrdersCount();el.textContent=n;el.hidden=!n;}}
@@ -2683,6 +2699,109 @@ function adminOrdersContent(){
   return heading+'<p class="tiny">Gestão administrativa online · Sem pagamento real.</p><div class="tabs" style="flex-wrap:wrap">'+tabs+'</div>'+ (cards||'<p class="muted">Nenhum pedido nesta etapa.</p>')+refresh;
 }
 
+// 695.12.6 — Vendas online do responsável, sempre vinculadas à conta e à lojinha selecionada.
+const adminSalesPageSize=20;
+let adminSalesRequest=0,adminSalesScope=null,adminSalesStatus='idle',adminSalesBusy=false;
+let adminSalesSummary=null,adminSalesRows=[],adminSalesCursor=null,adminSalesTrail=[],adminSalesMore=false;
+function resetAdminSales(resetPage=true){
+  adminSalesRequest++;adminSalesScope=null;adminSalesStatus='idle';adminSalesBusy=false;
+  adminSalesSummary=null;adminSalesRows=[];adminSalesMore=false;
+  if(resetPage){adminSalesCursor=null;adminSalesTrail=[];}
+}
+function adminSalesContext(){
+  if(inviteTokenFromURL||!adminAccessToken||!ADMIN_USER_ID||responsibleRegistrationComplete!==true)return null;
+  const store=ownedStores.find(s=>s.store_id===ACTIVE_STORE_ID);
+  return store?{store,scope:JSON.stringify([adminSessionGeneration,ADMIN_USER_ID,store.store_id]),user:ADMIN_USER_ID}:null;
+}
+function adminSalesInt(n){return Number.isSafeInteger(n)&&n>=0;}
+function adminSalesMoney(n){return typeof n==='number'&&Number.isFinite(n)&&n>=0;}
+function validAdminSalesSummary(rows,storeId){
+  if(!Array.isArray(rows)||rows.length!==1)return false;
+  const s=rows[0];
+  return s&&s.store_id===storeId&&adminSalesInt(s.delivered_count)&&adminSalesInt(s.sold_units)&&
+    s.sold_units>=s.delivered_count&&adminSalesMoney(s.play_total)&&
+    (s.delivered_count!==0||(s.sold_units===0&&s.play_total===0));
+}
+function validAdminSalesOrder(row){
+  return row&&adminSalesInt(row.order_id)&&row.order_id>0&&typeof row.customer_name==='string'&&row.customer_name.length>0&&
+    row.status==='delivered'&&Number.isFinite(Date.parse(row.created_at))&&adminSalesMoney(row.total_amount)&&
+    Array.isArray(row.items)&&row.items.length>0&&row.items.every(i=>i&&typeof i.product_name==='string'&&
+      adminSalesInt(i.quantity)&&i.quantity>0&&adminSalesMoney(i.unit_price)&&adminSalesMoney(i.subtotal));
+}
+function updateAdminSalesUI(){
+  if(page==='sales'&&adminAccessToken){
+    const el=document.getElementById('admin-sales-panel');
+    if(el)el.innerHTML=adminSalesContent();
+  }
+}
+function adminSalesHTML(){return '<section class="card" id="admin-sales-panel">'+adminSalesContent()+'</section>';}
+function adminSalesContent(){
+  const ctx=adminSalesContext();
+  if(!ctx)return '<p class="muted">Selecione uma lojinha no acesso administrativo para consultar suas vendas online.</p><button class="button secondary" onclick="go(\'products\')">Acessar administração</button>';
+  const heading='<h2>☁️ '+escapeHTML(ctx.store.store_name)+'</h2><p class="muted">Acompanhe as vendas online. Só entram os pedidos entregues.</p>';
+  const refresh='<button class="button secondary" onclick="refreshAdminSales()" '+(adminSalesBusy?'disabled':'')+'>'+(adminSalesBusy?'Atualizando...':'🔄 Atualizar vendas')+'</button>';
+  if(adminSalesScope!==ctx.scope||adminSalesStatus==='idle'||adminSalesStatus==='loading')return heading+refresh+'<p class="muted" role="status">Consultando vendas online...</p>';
+  if(adminSalesStatus==='error'||!adminSalesSummary)return heading+refresh+'<p class="inline-warn" role="alert">Não foi possível consultar as vendas. Confira a conexão e o acesso administrativo.</p>';
+  const s=adminSalesSummary;
+  const cards=adminSalesRows.map(o=>`<article class="order-entry"><b>Pedido #${o.order_id}</b><small>👤 ${escapeHTML(o.customer_name)}</small><small>Pedido realizado em ${escapeHTML(new Date(o.created_at).toLocaleString('pt-BR'))}</small>${o.items.map(i=>`<div class="order-line"><div class="grow">${i.quantity} × ${escapeHTML(i.product_name)}</div><b>${money(i.subtotal)}</b></div>`).join('')}<div class="order-line"><b class="grow">Total de brincadeira</b><b>${money(o.total_amount)}</b></div></article>`).join('');
+  const pager=adminSalesTrail.length||adminSalesMore?`<div class="online-sales-pagination">${adminSalesTrail.length?`<button class="button secondary" onclick="moveAdminSalesPage(-1)" ${adminSalesBusy?'disabled':''}>← Anterior</button>`:''}<span>Página ${adminSalesTrail.length+1}</span>${adminSalesMore?`<button class="button secondary" onclick="moveAdminSalesPage(1)" ${adminSalesBusy?'disabled':''}>Próxima →</button>`:''}</div>`:'';
+  return heading+refresh+`<div class="online-sales-stats" aria-label="Resumo de todas as vendas"><div class="online-sales-stat"><strong>${s.delivered_count.toLocaleString('pt-BR')}</strong><small>Pedidos entregues</small></div><div class="online-sales-stat"><strong>${s.sold_units.toLocaleString('pt-BR')}</strong><small>Unidades vendidas</small></div><div class="online-sales-stat total"><strong>${money(s.play_total)}</strong><small>Dinheiro de brincadeira</small></div></div><h2>Histórico de vendas</h2>`+(cards||'<p class="muted">'+(s.delivered_count===0?'As vendas aparecem aqui quando os pedidos forem entregues.':'Nenhum pedido nesta página. Volte ou atualize as vendas.')+'</p>')+pager;
+}
+async function loadAdminSales(){
+  if(page!=='sales')return;
+  const ctx=adminSalesContext();
+  if(!ctx){resetAdminSales();updateAdminSalesUI();return;}
+  if(adminSalesScope!==ctx.scope){resetAdminSales();adminSalesScope=ctx.scope;}
+  if(adminSalesBusy)return;
+  const request=++adminSalesRequest,cursor=adminSalesCursor;
+  const current=()=>request===adminSalesRequest&&page==='sales'&&adminSalesContext()?.scope===ctx.scope&&adminSalesCursor===cursor;
+  adminSalesBusy=true;
+  if(adminSalesStatus!=='ready'){adminSalesStatus='loading';updateAdminSalesUI();}
+  try{
+    if(!navigator.onLine)throw new Error('Sem conexão');
+    const client=initializeSupabaseClient();
+    const {data:sessionData,error:sessionError}=await client.auth.getSession();
+    if(!current())return;
+    if(sessionError||!sessionData?.session?.access_token||sessionData.session.user?.id!==ctx.user||
+       (sessionData.session.expires_at&&sessionData.session.expires_at*1000<=Date.now()))throw new Error('Sessão inválida');
+    const [summaryResult,historyResult]=await Promise.all([
+      client.rpc('get_owned_sales_summary',{p_store_id:ctx.store.store_id}).abortSignal(AbortSignal.timeout(10000)),
+      client.rpc('get_owned_sales_history',{p_store_id:ctx.store.store_id,p_before_id:cursor,p_limit:adminSalesPageSize+1}).abortSignal(AbortSignal.timeout(10000))
+    ]);
+    if(!current())return;
+    const summary=summaryResult.data,history=historyResult.data;
+    if(summaryResult.error||historyResult.error||!validAdminSalesSummary(summary,ctx.store.store_id)||
+       !Array.isArray(history)||history.length>adminSalesPageSize+1||history.length>summary[0].delivered_count||
+       !history.every(validAdminSalesOrder)||history.some((r,i)=>(cursor!==null&&r.order_id>=cursor)||
+         (i>0&&history[i-1].order_id<=r.order_id))||
+       (cursor===null&&history.length!==Math.min(summary[0].delivered_count,adminSalesPageSize+1)))throw new Error('Vendas não confirmadas');
+    adminSalesSummary=summary[0];adminSalesRows=history.slice(0,adminSalesPageSize);
+    adminSalesMore=history.length>adminSalesPageSize;adminSalesStatus='ready';
+  }catch{
+    if(!current())return;
+    adminSalesSummary=null;adminSalesRows=[];adminSalesMore=false;adminSalesStatus='error';
+  }finally{
+    if(current()){adminSalesBusy=false;updateAdminSalesUI();}
+  }
+}
+function refreshAdminSales(){
+  if(page!=='sales'||adminSalesBusy||!adminSalesContext())return;
+  resetAdminSales();void loadAdminSales();
+}
+function moveAdminSalesPage(direction){
+  if(page!=='sales'||adminSalesBusy||adminSalesStatus!=='ready'||adminSalesScope!==adminSalesContext()?.scope)return;
+  if(direction===-1&&adminSalesTrail.length)adminSalesCursor=adminSalesTrail.pop();
+  else if(direction===1&&adminSalesMore&&adminSalesRows.length){
+    adminSalesTrail.push(adminSalesCursor);adminSalesCursor=adminSalesRows[adminSalesRows.length-1].order_id;
+  }else return;
+  adminSalesSummary=null;adminSalesRows=[];adminSalesMore=false;adminSalesStatus='loading';void loadAdminSales();
+}
+function suspendAdminSales(){
+  resetAdminSales();
+  const ctx=adminSalesContext();
+  if(page==='sales'&&ctx){adminSalesScope=ctx.scope;adminSalesStatus='error';updateAdminSalesUI();}
+}
+
 let page='home',tab='Novos',opened=true,shopName='Mercadinho da Mimizinha',color='#1684ed',symbol='🧸';
 const money=v=>Number(v).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const root=document.getElementById('view');
@@ -2692,7 +2811,8 @@ function go(p){
    if (p === 'online-checkout' && !onlineCanCheckout()) return;
   if (p === "online-checkout") { onlineOrderNotice = ""; onlineOrderReceipt = null; }
   if (inviteTokenFromURL && (!familyGuestEntered || !['preview','cart','online-checkout'].includes(p))) return;
-  if(adminAccessToken && ['form','edit','checkout','order-success','order-detail','sales','shop'].includes(p)) return;
+  if(adminAccessToken && ['form','edit','checkout','order-success','order-detail','shop'].includes(p)) return;
+  if(page==='sales'||p==='sales')resetAdminSales();
   page=p;
   render();
   window.scrollTo(0,0);
@@ -2700,6 +2820,7 @@ function go(p){
   if(p==='preview'||p==='products')loadOnlineStoreStatus();
   if(p==='preview' && adminAccessToken && ACTIVE_STORE_ID) refreshOwnedStoreTheme();
    if(p==='orders' && adminAccessToken) loadAdminOrders();
+   if(p==='sales' && adminAccessToken) void loadAdminSales();
 }
 function changeTab(t){tab=t;render()}
 function toggle(){
@@ -2795,7 +2916,7 @@ function render(){
   let html = '';
 if(page==='home')html=`<div class="home-screen"><section class="card hero"><div class="art">🏪 🧸 🚗 ⚽</div><h1>${adminAccessToken?'Olá, responsável!':'Olá!'}</h1><p>Vamos cuidar da sua lojinha?</p></section><section class="card status"><div><b>${escapeHTML(adminAccessToken?(ownedStores.find(s=>s.store_id===ACTIVE_STORE_ID)?.store_name||'Nenhuma lojinha selecionada'):'EVOBRINQUE')}</b><div class="muted">${onlineStoreStatus === 'ready'
   ? (onlineStoreOpen ? '🟢 Loja online aberta' : '🔴 Loja online fechada')
-  : '🟡 Entre em Produtos para verificar o estado online'}</div></div></section><section class="grid"><button class="tile" onclick="go('products')"><span class="emoji">📦</span>Produtos</button><button class="tile" onclick="go('orders')"><span class="count" id="orders-count" ${adminOrdersCount()?'':'hidden'}>${adminOrdersCount()}</span><span class="emoji">📋</span>Pedidos</button><button class="tile" ${adminAccessToken?'disabled':''} onclick="go('sales')"><span class="emoji">📊</span>Minhas vendas</button><button class="tile" id="home-store-settings" ${adminAccessToken&&!canEditOwnedStoreSettings()?'disabled':''} onclick="adminAccessToken?openOwnedStoreSettings():go('shop')"><span class="emoji">🏪</span>Minha lojinha</button></section><button class="button secondary" onclick="go('preview')">👀 Ver minha loja</button></div>`;
+  : '🟡 Entre em Produtos para verificar o estado online'}</div></div></section><section class="grid"><button class="tile" onclick="go('products')"><span class="emoji">📦</span>Produtos</button><button class="tile" onclick="go('orders')"><span class="count" id="orders-count" ${adminOrdersCount()?'':'hidden'}>${adminOrdersCount()}</span><span class="emoji">📋</span>Pedidos</button><button class="tile" onclick="go('sales')"><span class="emoji">📊</span>Minhas vendas</button><button class="tile" id="home-store-settings" ${adminAccessToken&&!canEditOwnedStoreSettings()?'disabled':''} onclick="adminAccessToken?openOwnedStoreSettings():go('shop')"><span class="emoji">🏪</span>Minha lojinha</button></section><button class="button secondary" onclick="go('preview')">👀 Ver minha loja</button></div>`;
 if(page==='products')html=header('Meus produtos')+adminPanelHTML()+remoteAdminHTML()+(adminAccessToken?'':`<div class="card"><h2>📱 Produtos deste aparelho</h2><input placeholder="🔎 Buscar produto" aria-label="Buscar produto" oninput="filterProducts(this.value)"><p id="feedback" class="note" hidden></p><div id="product-list">${productRows(products)}</div><button class="button" onclick="showAdd()">＋ Adicionar produto</button><p class="tiny">Produtos cadastrados: ${products.length}/100. Salvos apenas neste navegador.</p></div>`);
 if(page==='form'||page==='edit'){
  const p=page==='edit'?products.find(x=>x.id===editId):null;
@@ -2836,7 +2957,8 @@ if(page==='checkout')html=header('Confirmar pedido')+`<section class="card"><h2>
 if(page==='order-success')html=header('Pedido confirmado')+`<section class="card hero"><div class="art">🎉🛒</div><h2>Pedido enviado!</h2><p>A Mimizinha já pode preparar os produtos.</p><button class="button" onclick="viewOrder(activeOrderId)">Ver meu pedido</button><button class="button secondary" onclick="go('home')">Voltar ao início</button></section>`;
 if(page==='orders')html=header('Meus pedidos')+adminOrdersHTML()+(adminAccessToken?'':`<h2>📱 Pedidos deste aparelho</h2>`+localOrdersHTML());
 if(page==='order-detail')html=orderDetail();
-if(page==='sales'){const delivered=orders.filter(o=>o.status==='Entregues'),units=delivered.reduce((a,o)=>a+o.items.reduce((b,l)=>b+l.qty,0),0),total=delivered.reduce((a,o)=>a+o.total,0);html=header('Minhas vendas')+`<div class="card"><div class="statrow"><div class="stat"><strong>${delivered.length}</strong><small>Pedidos entregues</small></div><div class="stat"><strong>${units}</strong><small>Produtos vendidos</small></div><div class="stat"><strong>${money(total)}</strong><small>Dinheiro de brincadeira</small></div></div><h2 style="margin-top:24px">Histórico</h2>${delivered.map(o=>`<div class="order-entry"><b>🎉 ${escapeHTML(o.buyer)}</b><small>${o.items.reduce((a,l)=>a+l.qty,0)} unidades · ${money(o.total)}</small><button class="button secondary" onclick="viewOrder('${o.id}')">Ver pedido</button></div>`).join('')||'<p class="muted">As vendas aparecem aqui quando os pedidos forem entregues.</p>'}<p class="tiny">Valores fictícios.</p></div>`}
+if(page==='sales'&&adminAccessToken)html=header('Minhas vendas')+adminSalesHTML();
+if(page==='sales'&&!adminAccessToken){const delivered=orders.filter(o=>o.status==='Entregues'),units=delivered.reduce((a,o)=>a+o.items.reduce((b,l)=>b+l.qty,0),0),total=delivered.reduce((a,o)=>a+o.total,0);html=header('Minhas vendas')+`<div class="card"><h2>📱 Vendas deste aparelho</h2><div class="statrow"><div class="stat"><strong>${delivered.length}</strong><small>Pedidos entregues</small></div><div class="stat"><strong>${units}</strong><small>Produtos vendidos</small></div><div class="stat"><strong>${money(total)}</strong><small>Dinheiro de brincadeira</small></div></div><h2 style="margin-top:24px">Histórico</h2>${delivered.map(o=>`<div class="order-entry"><b>🎉 ${escapeHTML(o.buyer)}</b><small>${o.items.reduce((a,l)=>a+l.qty,0)} unidades · ${money(o.total)}</small><button class="button secondary" onclick="viewOrder('${o.id}')">Ver pedido</button></div>`).join('')||'<p class="muted">As vendas aparecem aqui quando os pedidos forem entregues.</p>'}<p class="tiny">Valores fictícios.</p></div>`}
 if(page==='shop')html=header('Minha lojinha')+`<div class="card"><label for="shopname">Nome da loja</label><input id="shopname" maxlength="40" value="${shopName.replaceAll('"','&quot;')}" oninput="shopName=this.value"><h2 style="margin-top:20px">Cor principal</h2><div class="swatches">${['#1684ed','#ed579d','#18b76b','#ffbd2e','#9459e9','#f16c37'].map(c=>`<button class="swatch ${c===color?'selected':''}" style="background:${c}" aria-label="Escolher cor" onclick="color='${c}';render()"></button>`).join('')}</div><h2 style="margin-top:20px">Símbolo</h2><div class="swatches">${['🧸','🚀','⚽','⭐','🎮','🌈'].map(s=>`<button class="swatch ${s===symbol?'selected':''}" style="width:49px;height:49px;font-size:23px" onclick="symbol='${s}';render()">${s}</button>`).join('')}</div><button class="button" onclick="go('home')">Salvar alterações</button></div>`;
 if(page==='preview'){syncCart();html=header('Minha vitrine')+`<section class="card hero"><div class="art" id="store-preview-icon">${escapeHTML(storeThemeForView().theme_icon)} 🏪</div><h2 id="store-preview-name">${escapeHTML(storeThemeForView().store_name)}</h2><p>
 ${inviteTokenFromURL
@@ -3053,7 +3175,10 @@ if (inviteTokenFromURL) {
   setInterval(loadAdminOrders,30000);
   window.addEventListener('focus',loadAdminOrders);
   window.addEventListener('online',loadAdminOrders);
-  window.addEventListener('offline',()=>{if(!adminOrderAction){resetAdminOrders();adminOrdersStatus='error';updateAdminOrdersUI();}});
+  setInterval(loadAdminSales,30000);
+  window.addEventListener('focus',()=>void loadAdminSales());
+  window.addEventListener('online',()=>void loadAdminSales());
+  window.addEventListener('offline',()=>{if(!adminOrderAction){resetAdminOrders();adminOrdersStatus='error';updateAdminOrdersUI();}suspendAdminSales();});
 }
 
 </script></body></html>
