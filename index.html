@@ -116,6 +116,14 @@
 .online-sales-pagination{display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;margin-top:12px}
 .online-sales-pagination .button{width:auto;flex:1;min-width:120px}
 .online-sales-pagination span{font-size:13px;color:#4f6381}
+/* 695.13.3 — acompanhamento familiar */
+.family-order-status{border-radius:12px;padding:8px 12px;margin:8px 0;font-size:14px;font-weight:700;background:#fff7db;color:#825b09}
+.family-order-status.preparing{background:#e6f0ff;color:#1b54a4}
+.family-order-status.delivered{background:#e1f5e9;color:#08754c}
+.family-order-status.cancelled{background:#ffedf0;color:#a51d48}
+.family-order-pagination{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:12px}
+.family-order-pagination .button{width:auto;flex:1;min-width:110px}
+.family-order-pagination span{font-size:13px;color:#4f6381}
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2"></script>
 <script src="responsible-registration.js"></script>
@@ -2402,9 +2410,11 @@ function onlineWarnings() {
 async function validateOnlineCheckout() {
   if (!ONLINE_ORDER_ENABLED || onlineOrderBusy || !inviteTokenFromURL || !familyGuestEntered ||
       inviteValidationStatus !== 'valid' || !invitedStore) return;
+  const profile=familyOrdersContext();
+  if(!profile)return alert('Não foi possível confirmar sua identificação neste aparelho.');
   const generation = familyInviteGeneration;
   const current = () => generation === familyInviteGeneration &&
-    familyGuestEntered && inviteValidationStatus === 'valid';
+    familyGuestEntered && inviteValidationStatus === 'valid' && familyOrdersContext()?.profileId===profile.profileId;
   const buyer = familyGuestName.trim();
   onlineOrderBusy = true;
   onlineOrderNotice = 'Verificando seu pedido...';
@@ -2432,13 +2442,13 @@ async function validateOnlineCheckout() {
       onlineOrderNotice = 'Pedido verificado! O envio online ainda está desativado.';
       return;
     }
-    onlinePending = {id:crypto.randomUUID(), buyer, items};
+    onlinePending = {id:crypto.randomUUID(), buyer, items, profileId:profile.profileId};
     try { localStorage.setItem(ONLINE_PENDING_KEY, JSON.stringify(onlinePending)); }
     catch(e) { onlinePending = null; throw new Error('Não foi possível guardar o pedido com segurança.'); }
     }
     if (!ONLINE_ORDER_ENABLED) { onlineOrderNotice = 'Envio online ainda desativado.'; return; }
     const pending = onlinePending;
-    if (!pending || pending.buyer !== buyer) throw new Error('Use o apelido original para recuperar o pedido.');
+    if (!pending || !validFamilyUUID(pending.id) || pending.buyer !== buyer || (pending.profileId && pending.profileId!==profile.profileId)) throw new Error('Use a identificação original para recuperar o pedido.');
     const response = await fetch(SUPABASE_URL+'/rest/v1/rpc/create_invited_play_order', {
       method:'POST',headers:{apikey:SUPABASE_PUBLISHABLE_KEY,'Content-Type':'application/json'},
       body:JSON.stringify({p_token:inviteTokenFromURL,p_customer_name:pending.buyer,p_items:pending.items,p_request_id:pending.id}),cache:'no-store',signal:AbortSignal.timeout(15000)
@@ -2463,8 +2473,9 @@ async function validateOnlineCheckout() {
     });
     if (!receiptResponse.ok) throw new Error('Comprovante pendente. Recupere o mesmo pedido.');
     const receipt = await receiptResponse.json();
-    if (!receipt || receipt.order_id !== orderId || !Array.isArray(receipt.items) || !receipt.items.length || !Number.isFinite(Number(receipt.total_amount))) throw new Error('Comprovante pendente. Recupere o mesmo pedido.');
+    if (!validFamilyReceipt(receipt) || receipt.order_id !== orderId) throw new Error('Comprovante pendente. Recupere o mesmo pedido.');
     if (!current()) return;
+    if(!rememberFamilyOrder(pending.id))throw new Error('Pedido recebido, mas não foi possível guardar o acompanhamento. Recupere o mesmo pedido, sem enviar outro.');
     onlineCart = {};
     if (!saveOnlineCart()) throw new Error('Pedido recebido, mas não foi possível limpar o carrinho. Peça ajuda ao responsável.');
     localStorage.removeItem(ONLINE_PENDING_KEY);
@@ -2802,6 +2813,118 @@ function suspendAdminSales(){
   if(page==='sales'&&ctx){adminSalesScope=ctx.scope;adminSalesStatus='error';updateAdminSalesUI();}
 }
 
+// 695.13.3 — Acompanhamento dos próprios pedidos, sem consulta por apelido ou listagem pública.
+// O UUID de cada pedido é uma capacidade secreta de consulta, em conjunto com o convite válido.
+const FAMILY_HISTORY_LIMIT=100;
+const FAMILY_HISTORY_PAGE_SIZE=10;
+const familyOrderStateLabels={pending:'🟡 Aguardando preparação',preparing:'🔵 Preparando',delivered:'🟢 Entregue',cancelled:'🔴 Cancelado'};
+const validFamilyUUID=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(v);
+let familyHistoryRequest=0,familyHistoryBusy=false,familyHistoryStatus='idle',familyHistoryRows=[],familyHistoryPage=0,familyHistoryTotal=0,familyHistoryScope=null;
+function clearFamilyHistory(resetPage=true){
+  familyHistoryRequest++;familyHistoryBusy=false;familyHistoryStatus='idle';
+  familyHistoryRows=[];familyHistoryTotal=0;familyHistoryScope=null;
+  if(resetPage)familyHistoryPage=0;
+}
+function readStoredFamilyIdentity(){
+  try{return JSON.parse(localStorage.getItem(FAMILY_IDENTITY_KEY)||'null');}catch{return null;}
+}
+function validFamilyHistoryIdentity(identity){
+  return !!identity&&validFamilyUUID(identity.profileId)&&Array.isArray(identity.orderRefs)&&
+    identity.orderRefs.length<=FAMILY_HISTORY_LIMIT&&identity.orderRefs.every(validFamilyUUID)&&new Set(identity.orderRefs).size===identity.orderRefs.length;
+}
+function familyOrdersContext(){
+  if(!inviteTokenFromURL||!familyGuestEntered||inviteValidationStatus!=='valid'||!invitedStore)return null;
+  const stored=readStoredFamilyIdentity();
+  if(!validFamilyHistoryIdentity(stored)||!familyIdentityMemory||
+     stored.profileId!==familyIdentityMemory.profileId||stored.name!==familyGuestName||
+     stored.storeId!==String(invitedStore.store_id))return null;
+  return stored;
+}
+function rememberFamilyOrder(requestId){
+  const identity=familyOrdersContext();
+  if(!identity||!validFamilyUUID(requestId))return false;
+  // Gravar apenas UUIDs, nunca o comprovante, nome de produto, valor ou status.
+  // A gravação ocorre antes de remover o pedido pendente; se falhar, pode recuperar o mesmo pedido.
+  const next={...identity,orderRefs:[requestId,...identity.orderRefs.filter(id=>id!==requestId)].slice(0,FAMILY_HISTORY_LIMIT)};
+  try{
+    localStorage.setItem(FAMILY_IDENTITY_KEY,JSON.stringify(next));
+    const verified=readStoredFamilyIdentity();
+    if(!verified||verified.profileId!==next.profileId||!verified.orderRefs?.includes(requestId))return false;
+    familyIdentityMemory=verified;
+    return true;
+  }catch{return false;}
+}
+function validFamilyReceipt(r){
+  const nonnegative=n=>typeof n==='number'&&Number.isFinite(n)&&n>=0;
+  return !!r&&Number.isSafeInteger(r.order_id)&&r.order_id>0&&typeof r.store_name==='string'&&
+    typeof r.customer_name==='string'&&r.customer_name===familyGuestName&&
+    Object.hasOwn(familyOrderStateLabels,r.status)&&Number.isFinite(Date.parse(r.created_at))&&
+    nonnegative(r.total_amount)&&Array.isArray(r.items)&&r.items.length>0&&r.items.length<=30&&
+    r.items.every(i=>i&&typeof i.product_name==='string'&&Number.isSafeInteger(i.quantity)&&i.quantity>0&&
+      nonnegative(i.unit_price)&&nonnegative(i.subtotal));
+}
+function familyOrdersContent(){
+  const identity=familyOrdersContext();
+  const note='<p class="muted">Acompanhe seus pedidos realizados neste navegador, com este convite.</p>';
+  if(!identity)return note+'<p class="inline-warn" role="alert">Não foi possível confirmar sua identificação neste aparelho.</p><button class="button secondary" onclick="go(\'preview\')">Voltar à vitrine</button>';
+  const refresh='<button class="button secondary" onclick="refreshFamilyOrders()" '+(familyHistoryBusy?'disabled':'')+'>'+(familyHistoryBusy?'Atualizando...':'🔄 Atualizar pedidos')+'</button>';
+  if(familyHistoryScope!==identity.profileId||familyHistoryStatus==='idle'||familyHistoryStatus==='loading')return note+refresh+'<p class="muted" role="status">Consultando seus pedidos...</p>';
+  if(familyHistoryStatus==='error')return note+refresh+'<p class="inline-warn" role="alert">Não foi possível confirmar seus pedidos. Confira a conexão e o convite e tente atualizar.</p>';
+  if(!familyHistoryTotal)return note+refresh+'<p class="muted">Seu primeiro pedido feito a partir desta versão aparecerá aqui.</p>';
+  const cards=familyHistoryRows.map(r=>`<article class="order-entry"><b>Pedido #${r.order_id}</b><div class="family-order-status ${r.status}">${familyOrderStateLabels[r.status]}</div><small>Pedido realizado em ${escapeHTML(new Date(r.created_at).toLocaleString('pt-BR'))}</small>${r.items.map(i=>`<div class="order-line"><div class="grow">${i.quantity} × ${escapeHTML(i.product_name)}</div><b>${money(i.subtotal)}</b></div>`).join('')}<div class="order-line"><b class="grow">Total de brincadeira</b><b>${money(r.total_amount)}</b></div></article>`).join('');
+  const pages=Math.max(1,Math.ceil(familyHistoryTotal/FAMILY_HISTORY_PAGE_SIZE));
+  const pager=pages>1?`<div class="family-order-pagination"><button class="button secondary" onclick="moveFamilyOrdersPage(-1)" ${familyHistoryBusy||familyHistoryPage===0?'disabled':''}>← Anterior</button><span>Página ${familyHistoryPage+1} de ${pages}</span><button class="button secondary" onclick="moveFamilyOrdersPage(1)" ${familyHistoryBusy||familyHistoryPage+1>=pages?'disabled':''}>Próxima →</button></div>`:'';
+  return note+refresh+cards+pager+(familyHistoryTotal>=FAMILY_HISTORY_LIMIT?'<p class="tiny">São mantidos neste navegador os 100 pedidos mais recentes.</p>':'');
+}
+function familyOrdersHTML(){return header('Meus pedidos')+'<section class="card" id="family-orders-panel"><h2>📋 '+escapeHTML(invitedStore?.store_name||'Minha lojinha')+'</h2><div id="family-orders-content">'+familyOrdersContent()+'</div></section>';}
+function updateFamilyOrdersUI(){
+  if(page==='family-orders'&&inviteTokenFromURL){const el=document.getElementById('family-orders-content');if(el)el.innerHTML=familyOrdersContent();}
+}
+async function loadFamilyOrders(){
+  if(page!=='family-orders'||!inviteTokenFromURL||onlineOrderBusy)return;
+  const identity=familyOrdersContext();
+  if(!identity){clearFamilyHistory();updateFamilyOrdersUI();return;}
+  if(familyHistoryScope!==identity.profileId){clearFamilyHistory();familyHistoryScope=identity.profileId;}
+  if(familyHistoryBusy)return;
+  const generation=familyInviteGeneration,request=++familyHistoryRequest,scope=identity.profileId;
+  const total=identity.orderRefs.length;
+  familyHistoryPage=Math.min(familyHistoryPage,Math.max(0,Math.ceil(total/FAMILY_HISTORY_PAGE_SIZE)-1));
+  const refs=identity.orderRefs.slice(familyHistoryPage*FAMILY_HISTORY_PAGE_SIZE,(familyHistoryPage+1)*FAMILY_HISTORY_PAGE_SIZE);
+  const current=()=>request===familyHistoryRequest&&generation===familyInviteGeneration&&page==='family-orders'&&familyOrdersContext()?.profileId===scope;
+  familyHistoryBusy=true;familyHistoryStatus='loading';familyHistoryRows=[];updateFamilyOrdersUI();
+  try{
+    if(!navigator.onLine)throw new Error('Sem conexão');
+    const rows=await Promise.all(refs.map(async id=>{
+      const response=await fetch(SUPABASE_URL+'/rest/v1/rpc/get_invited_order_receipt',{
+        method:'POST',headers:{apikey:SUPABASE_PUBLISHABLE_KEY,'Content-Type':'application/json'},
+        body:JSON.stringify({p_token:inviteTokenFromURL,p_request_id:id}),cache:'no-store',signal:AbortSignal.timeout(10000)
+      });
+      if(!response.ok)throw new Error('Consulta indisponível');
+      const receipt=await response.json();
+      if(!validFamilyReceipt(receipt))throw new Error('Pedido indisponível');
+      return receipt;
+    }));
+    if(!current())return;
+    if(new Set(rows.map(r=>r.order_id)).size!==rows.length)throw new Error('Pedidos inválidos');
+    familyHistoryRows=rows;familyHistoryTotal=total;familyHistoryStatus='ready';
+  }catch{
+    if(!current())return;
+    familyHistoryRows=[];familyHistoryTotal=0;familyHistoryStatus='error';
+  }finally{
+    if(current()){familyHistoryBusy=false;updateFamilyOrdersUI();}
+  }
+}
+function refreshFamilyOrders(){
+  if(page!=='family-orders'||familyHistoryBusy)return;
+  clearFamilyHistory();void loadFamilyOrders();
+}
+function moveFamilyOrdersPage(direction){
+  if(page!=='family-orders'||familyHistoryBusy||familyHistoryStatus!=='ready'||!familyOrdersContext())return;
+  const next=familyHistoryPage+direction;
+  if(![-1,1].includes(direction)||next<0||next>=Math.ceil(familyHistoryTotal/FAMILY_HISTORY_PAGE_SIZE))return;
+  familyHistoryPage=next;void loadFamilyOrders();
+}
+
 let page='home',tab='Novos',opened=true,shopName='Mercadinho da Mimizinha',color='#1684ed',symbol='🧸';
 const money=v=>Number(v).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const root=document.getElementById('view');
@@ -2810,7 +2933,9 @@ function go(p){
    if (onlineOrderBusy || remoteBusy || adminOrderAction) return;
    if (p === 'online-checkout' && !onlineCanCheckout()) return;
   if (p === "online-checkout") { onlineOrderNotice = ""; onlineOrderReceipt = null; }
-  if (inviteTokenFromURL && (!familyGuestEntered || !['preview','cart','online-checkout'].includes(p))) return;
+  if (inviteTokenFromURL && (!familyGuestEntered || !['preview','cart','online-checkout','family-orders'].includes(p))) return;
+  if(p==='family-orders'&&!familyOrdersContext())return;
+  if(page==='family-orders'||p==='family-orders')clearFamilyHistory();
   if(adminAccessToken && ['form','edit','checkout','order-success','order-detail','shop'].includes(p)) return;
   if(page==='sales'||p==='sales')resetAdminSales();
   page=p;
@@ -2821,6 +2946,7 @@ function go(p){
   if(p==='preview' && adminAccessToken && ACTIVE_STORE_ID) refreshOwnedStoreTheme();
    if(p==='orders' && adminAccessToken) loadAdminOrders();
    if(p==='sales' && adminAccessToken) void loadAdminSales();
+   if(p==='family-orders')void loadFamilyOrders();
 }
 function changeTab(t){tab=t;render()}
 function toggle(){
@@ -2909,7 +3035,7 @@ function render(){
     paintRemotePhotoSlots();
     return;
   }
-  if (inviteTokenFromURL && !['preview', 'cart', 'online-checkout'].includes(page)) {
+  if (inviteTokenFromURL && !['preview', 'cart', 'online-checkout','family-orders'].includes(page)) {
     page = 'preview';
   }
   syncCart();
@@ -2938,7 +3064,7 @@ if(page==='online-checkout'){
   const total=selected.reduce((sum,p)=>sum+Number(p.price)*Number(onlineCart[String(p.id)]||0),0);
   if (onlineOrderReceipt) {
     const receipt = onlineOrderReceipt;
-    html=header('Pedido confirmado')+'<section class="card"><h2>✓ Pedido realizado!</h2><p>Pedido nº '+escapeHTML(receipt.order_id)+'</p><h2>'+escapeHTML(receipt.store_name)+'</h2><p>Familiar: '+escapeHTML(receipt.customer_name)+'</p>'+receipt.items.map(i=>'<div class="cart-row"><span>'+escapeHTML(i.quantity)+' × '+escapeHTML(i.product_name)+'</span><b>'+money(i.subtotal)+'</b></div>').join('')+'<div class="cart-total"><b>Total de brincadeira</b><b>'+money(receipt.total_amount)+'</b></div><p class="note">'+escapeHTML(({pending:'Aguardando preparação',preparing:'Preparando',delivered:'Entregue',cancelled:'Cancelado'})[receipt.status]||receipt.status)+'</p><button class="button" onclick="go(\'preview\')">Voltar à lojinha</button></section>';
+    html=header('Pedido confirmado')+'<section class="card"><h2>✓ Pedido realizado!</h2><p>Pedido nº '+escapeHTML(receipt.order_id)+'</p><h2>'+escapeHTML(receipt.store_name)+'</h2><p>Familiar: '+escapeHTML(receipt.customer_name)+'</p>'+receipt.items.map(i=>'<div class="cart-row"><span>'+escapeHTML(i.quantity)+' × '+escapeHTML(i.product_name)+'</span><b>'+money(i.subtotal)+'</b></div>').join('')+'<div class="cart-total"><b>Total de brincadeira</b><b>'+money(receipt.total_amount)+'</b></div><p class="note">'+escapeHTML(({pending:'Aguardando preparação',preparing:'Preparando',delivered:'Entregue',cancelled:'Cancelado'})[receipt.status]||receipt.status)+'</p><button class="button" onclick="go(\'family-orders\')">📋 Acompanhar meus pedidos</button><button class="button secondary" onclick="go(\'preview\')">Voltar à lojinha</button></section>';
   } else html=header('Confirmar pedido online')+
     '<section class="card">'+
     '<h2>🛒 Quase lá!</h2>'+
@@ -2955,6 +3081,7 @@ if(page==='online-checkout'){
 
 if(page==='checkout')html=header('Confirmar pedido')+`<section class="card"><h2>🛒 Quase lá!</h2><p class="muted">Informe seu apelido para identificar o pedido de brincadeira.</p><div class="field"><label for="buyer-name">Seu apelido</label><input id="buyer-name" maxlength="35" placeholder="Ex.: Papai, Vovó, Tia Ana"></div><p id="checkout-error" class="inline-warn" aria-live="polite"></p><div class="cart-total"><span>Total</span><span>${money(cartTotal())}</span></div><button class="button" onclick="confirmOrder()">Confirmar pedido de brincadeira</button><button class="button secondary" onclick="go('cart')">← Voltar ao carrinho</button><p class="tiny">Nenhum pagamento real.</p></section>`;
 if(page==='order-success')html=header('Pedido confirmado')+`<section class="card hero"><div class="art">🎉🛒</div><h2>Pedido enviado!</h2><p>A Mimizinha já pode preparar os produtos.</p><button class="button" onclick="viewOrder(activeOrderId)">Ver meu pedido</button><button class="button secondary" onclick="go('home')">Voltar ao início</button></section>`;
+if(page==='family-orders'&&inviteTokenFromURL)html=familyOrdersHTML();
 if(page==='orders')html=header('Meus pedidos')+adminOrdersHTML()+(adminAccessToken?'':`<h2>📱 Pedidos deste aparelho</h2>`+localOrdersHTML());
 if(page==='order-detail')html=orderDetail();
 if(page==='sales'&&adminAccessToken)html=header('Minhas vendas')+adminSalesHTML();
@@ -2970,7 +3097,7 @@ ${inviteTokenFromURL
     ? (onlineStoreOpen ? '🟢 Lojinha online aberta' : '🔴 Lojinha online fechada')
     : '🟡 Estado da lojinha online indisponível')}
 
-</p>${inviteTokenFromURL && familyGuestEntered ? '<p>Olá, '+escapeHTML(familyGuestName)+'!</p><button class="button secondary" style="width:auto;margin:8px auto 0;padding:8px 14px;font-size:14px" onclick="confirmFamilySwitch()">Trocar usuário</button>' : ''}</section><div class="cart-top" style="margin:14px 0"><h2>Produtos da lojinha</h2><button class="button secondary" onclick="go('cart')">🛒 Carrinho (${onlineCartUnits()})</button></div><p id="feedback" class="note" hidden></p><div id="remote-products" class="shop-grid">${remotePanelHTML()}</div>${true ? '' : '<p class="remote-caption" style="margin-top:18px">📱 Produtos deste aparelho · Compras de teste locais</p>'}${inviteTokenFromURL ? '' : `<div class="shop-grid">${''}</div>`}${!inviteTokenFromURL && !adminAccessToken && cartUnits()?`<button class="button cart-floating" onclick="go('cart')">🛒 Ver carrinho · ${cartUnits()} ${cartUnits()===1?'item':'itens'} · ${money(cartTotal())}</button>`:''}<p class="tiny">Produtos sincronizados na lojinha. ${ONLINE_ORDER_ENABLED?'Pedidos online habilitados.':'Envio de pedidos online temporariamente indisponível.'}</p>`}
+</p>${inviteTokenFromURL && familyGuestEntered ? '<p>Olá, '+escapeHTML(familyGuestName)+'!</p><button class="button secondary" style="width:auto;margin:8px auto 0;padding:8px 14px;font-size:14px" onclick="confirmFamilySwitch()">Trocar usuário</button><button class="button secondary" onclick="go(\'family-orders\')">📋 Meus pedidos</button>' : ''}</section><div class="cart-top" style="margin:14px 0"><h2>Produtos da lojinha</h2><button class="button secondary" onclick="go('cart')">🛒 Carrinho (${onlineCartUnits()})</button></div><p id="feedback" class="note" hidden></p><div id="remote-products" class="shop-grid">${remotePanelHTML()}</div>${true ? '' : '<p class="remote-caption" style="margin-top:18px">📱 Produtos deste aparelho · Compras de teste locais</p>'}${inviteTokenFromURL ? '' : `<div class="shop-grid">${''}</div>`}${!inviteTokenFromURL && !adminAccessToken && cartUnits()?`<button class="button cart-floating" onclick="go('cart')">🛒 Ver carrinho · ${cartUnits()} ${cartUnits()===1?'item':'itens'} · ${money(cartTotal())}</button>`:''}<p class="tiny">Produtos sincronizados na lojinha. ${ONLINE_ORDER_ENABLED?'Pedidos online habilitados.':'Envio de pedidos online temporariamente indisponível.'}</p>`}
 if(page==='cart')html=adminAccessToken&&!inviteTokenFromURL?header('Meu carrinho')+'<div class="card">Use um convite familiar para montar um pedido.</div>':inviteTokenFromURL?onlineCartView():(onlineCartUnits()>0?onlineCartView():cartView());
 root.innerHTML=html;
 applyStoreTheme();
@@ -2996,21 +3123,28 @@ function forgetFamilyIdentity() {
   try { localStorage.removeItem(FAMILY_IDENTITY_KEY); } catch (e) {}
 }
 function rememberFamilyIdentity(name) {
-  familyIdentityMemory = {storeId: String(invitedStore.store_id), name};
-  try { localStorage.setItem(FAMILY_IDENTITY_KEY, JSON.stringify(familyIdentityMemory)); } catch (e) {}
+  const identity={storeId:String(invitedStore.store_id),name,profileId:crypto.randomUUID(),orderRefs:[]};
+  try{
+    localStorage.setItem(FAMILY_IDENTITY_KEY,JSON.stringify(identity));
+    familyIdentityMemory=identity;
+    return true;
+  }catch{familyIdentityMemory=null;return false;}
 }
 function restoreFamilyIdentity() {
   if (inviteValidationStatus !== 'valid' || !invitedStore) return false;
-  let identity = familyIdentityMemory;
-  if (!identity) {
-    try { identity = JSON.parse(localStorage.getItem(FAMILY_IDENTITY_KEY) || 'null'); } catch (e) {}
-  }
+  let identity=readStoredFamilyIdentity();
   if (!identity || identity.storeId !== String(invitedStore.store_id) ||
       typeof identity.name !== 'string' || identity.name !== identity.name.trim() ||
       identity.name.length < 2 || identity.name.length > 35) {
     forgetFamilyIdentity();
     return false;
   }
+  // Migração da identificação anterior: não reconstrói histórico antigo por apelido.
+  if(!Object.hasOwn(identity,'profileId')&&!Object.hasOwn(identity,'orderRefs')){
+    if(!rememberFamilyIdentity(identity.name))return false;
+    identity=familyIdentityMemory;
+  }
+  if(!validFamilyHistoryIdentity(identity)){forgetFamilyIdentity();return false;}
   familyIdentityMemory = identity;
   familyGuestName = identity.name;
   familyGuestEntered = true;
@@ -3027,7 +3161,7 @@ function confirmFamilySwitch() {
       return alert('Existe um pedido sem confirmação. Peça ajuda ao responsável antes de trocar de usuário.');
   } catch (e) { return alert('Não foi possível verificar os dados locais com segurança.'); }
   const generation = familyInviteGeneration;
-  askConfirm('👤','Trocar usuário?', 'Sua identificação será removida e o carrinho será esvaziado neste aparelho. Você poderá informar outro apelido.', 'Sim, trocar usuário', 'Voltar', () => {
+  askConfirm('👤','Trocar usuário?', 'Seu carrinho e o acesso aos pedidos acompanhados neste navegador serão removidos. Os pedidos realizados continuam na lojinha. Você poderá informar outro apelido.', 'Sim, trocar usuário', 'Voltar', () => {
     if (generation !== familyInviteGeneration || !familyGuestEntered || inviteValidationStatus !== 'valid' || onlineOrderBusy) return;
     try {
       if (onlinePending || localStorage.getItem(ONLINE_PENDING_KEY))
@@ -3036,6 +3170,7 @@ function confirmFamilySwitch() {
       localStorage.removeItem(FAMILY_IDENTITY_KEY);
     } catch (e) { return alert('Não foi possível limpar os dados locais. Tente novamente.'); }
     forgetFamilyIdentity();
+    clearFamilyHistory();
     familyInviteGeneration++;
     remoteRequest++;
     familyGuestEntered = false;
@@ -3062,7 +3197,7 @@ function confirmFamilySwitch() {
     return;
   }
 
-  rememberFamilyIdentity(name);
+  if(!rememberFamilyIdentity(name))return alert('Não foi possível guardar sua identificação neste navegador. Verifique as configurações de armazenamento.');
   familyGuestName = name;
 familyGuestEntered = true;
 alert('Bem-vindo à lojinha, ' + familyGuestName + '!');
@@ -3079,6 +3214,7 @@ let familyInviteGeneration = 0;
 let familyInviteCheckBusy = false;
 
 function suspendFamilyAccess(status) {
+  clearFamilyHistory();
   familyInviteGeneration++;
   remoteRequest++;
   inviteValidationStatus = status;
@@ -3137,6 +3273,7 @@ async function validateFamilyInvite() {
     if (!wasValid) render();
     else applyStoreTheme();
     if (familyGuestEntered && !onlineOrderBusy) {
+      if(page==='family-orders')await loadFamilyOrders();
       await loadOnlineStoreStatus({background: true});
       if (familyGuestEntered && inviteValidationStatus === 'valid' && !onlineOrderBusy) await loadRemoteProducts({background:true});
     }
@@ -3170,6 +3307,18 @@ if (inviteTokenFromURL) {
   window.addEventListener('focus', validateFamilyInvite);
   window.addEventListener('offline', () => suspendFamilyAccess('error'));
   window.addEventListener('online', validateFamilyInvite);
+  window.addEventListener('storage',event=>{
+    if(event.storageArea!==localStorage||(event.key!==FAMILY_IDENTITY_KEY&&event.key!==null))return;
+    const identity=readStoredFamilyIdentity();
+    if(familyGuestEntered&&(!identity||identity.profileId!==familyIdentityMemory?.profileId)){
+      familyIdentityMemory=null;
+      try{onlinePending=JSON.parse(localStorage.getItem(ONLINE_PENDING_KEY)||'null');}catch{onlinePending=null;}
+      onlineCart={};page='preview';suspendFamilyAccess('error');
+      if(!familyInviteCheckBusy)void validateFamilyInvite();
+    }else if(familyGuestEntered&&identity&&page==='family-orders'){
+      clearFamilyHistory();void loadFamilyOrders();
+    }
+  });
 } else {
   restoreAdminSession();
   setInterval(loadAdminOrders,30000);
