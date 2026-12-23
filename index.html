@@ -135,6 +135,24 @@
 .entry-invite{padding:13px 2px 0;border-top:1px solid #e3ebf2}
 .entry-invite p{margin-bottom:0}
 .home-screen>.button{margin:0 0 14px}
+/* 695.15.4 — organização do catálogo */
+.catalog-filter{grid-column:1/-1;background:#f0f6ff;border-radius:14px;padding:10px 12px;min-width:0}
+.catalog-filter label{font-size:13px;margin:0 0 5px}
+.catalog-filter select,.catalog-editor select{width:100%;max-width:100%;border:2px solid #dce6f5;color:var(--navy);border-radius:12px;padding:10px;background:#fff;font:inherit}
+.catalog-meta{display:flex;flex-wrap:wrap;align-items:center;gap:4px;font-size:11px;line-height:1.35}
+.catalog-category,.catalog-featured{display:inline-block;border-radius:7px;padding:3px 6px;overflow-wrap:anywhere;max-width:100%}
+.catalog-category{color:#405c7d;background:#eff5fa}
+.catalog-featured{background:#fff4d5;color:#795500;font-weight:800}
+.catalog-admin-item .grow{min-width:0;overflow-wrap:anywhere}
+.catalog-admin-item .catalog-meta,.item .catalog-meta{margin-top:5px}
+.catalog-admin-actions{display:flex;flex-direction:column;gap:5px;flex-shrink:0}
+.catalog-admin-actions button{font-size:12px;padding:8px;min-height:36px}
+.product-action:disabled{opacity:.5}
+.catalog-summary{font-size:13px;color:#795500;font-weight:750;margin:12px 0}
+.catalog-editor-name{overflow-wrap:anywhere;font-weight:750}
+.catalog-feature-control{display:flex;align-items:center;gap:9px;margin:16px 0 4px}
+.catalog-feature-control input{width:22px;height:22px;accent-color:var(--blue);flex-shrink:0}
+@media(max-width:350px){.catalog-admin-item{gap:8px}.catalog-admin-item .evo-photo-slot{width:46px;height:46px}.catalog-admin-actions button{padding:8px 6px}}
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2"></script>
 <script src="responsible-registration.js"></script>
@@ -215,6 +233,62 @@ function initializeSupabaseClient() {
 }
 let adminSessionGeneration = 0;
 let remoteProducts=[],remoteStatus='loading',remoteRequest=0;
+// 695.15.4 — categorias opcionais, cinco destaques por lojinha.
+const CATALOG_CATEGORIES=Object.freeze({
+  brinquedos:'Brinquedos', alimentos_bebidas:'Alimentos e bebidas',
+  livros_papelaria:'Livros e papelaria', roupas_acessorios:'Roupas e acessórios',
+  casa_utilidades:'Casa e utilidades', outros:'Outros'
+});
+let catalogFilter='all', catalogFilterScope=null, remoteCatalogDialog=null;
+function validCatalogMetadata(p){
+  return Boolean(p)&&
+    (p.catalog_category===null||(typeof p.catalog_category==='string'&&Object.hasOwn(CATALOG_CATEGORIES,p.catalog_category)))&&
+    (p.featured_slot===null||(Number.isInteger(p.featured_slot)&&p.featured_slot>=1&&p.featured_slot<=5&&p.is_active===true));
+}
+function catalogCategoryLabel(category){
+  return category===null?'Sem categoria':CATALOG_CATEGORIES[category];
+}
+function catalogHighlightsCount(){
+  return remoteProducts.filter(p=>p.featured_slot!==null).length;
+}
+function catalogSort(a,b){
+  return Number(a.stock<=0)-Number(b.stock<=0)||
+    Number(a.featured_slot===null)-Number(b.featured_slot===null)||
+    (a.featured_slot??6)-(b.featured_slot??6)||Number(a.id)-Number(b.id);
+}
+function catalogCategoryFilterChoices(){
+  const used=new Set(remoteProducts.map(p=>p.catalog_category));
+  return Object.entries(CATALOG_CATEGORIES).filter(([key])=>used.has(key))
+    .concat(used.has(null)?[['uncategorized','Sem categoria']]:[]);
+}
+function catalogSyncFilter(){
+  const scope=inviteTokenFromURL?'invite:'+familyInviteGeneration+':'+(invitedStore?.store_id??''):
+    'owner:'+adminSessionGeneration+':'+(ACTIVE_STORE_ID??'');
+  if(catalogFilterScope!==scope){catalogFilterScope=scope;catalogFilter='all';}
+  if(catalogFilter!=='all'&&!catalogCategoryFilterChoices().some(([key])=>key===catalogFilter))catalogFilter='all';
+}
+function setCatalogFilter(value){
+  if(page!=='preview'||remoteStatus!=='ready')return;
+  catalogSyncFilter();
+  if(value!=='all'&&!catalogCategoryFilterChoices().some(([key])=>key===value))return;
+  catalogFilter=value;
+  updateRemotePanel();
+  document.getElementById('catalog-filter')?.focus({preventScroll:true});
+}
+function catalogFilterHTML(){
+  const choices=catalogCategoryFilterChoices();
+  if(!choices.some(([key])=>key!=='uncategorized'))return '';
+  return `<div class="catalog-filter"><label for="catalog-filter">Categoria</label><select id="catalog-filter" onchange="setCatalogFilter(this.value)"><option value="all" ${catalogFilter==='all'?'selected':''}>Todas as categorias</option>${choices.map(([key,label])=>`<option value="${key}" ${catalogFilter===key?'selected':''}>${escapeHTML(label)}</option>`).join('')}</select></div>`;
+}
+function visibleCatalogProducts(){
+  catalogSyncFilter();
+  return remoteProducts.filter(p=>catalogFilter==='all'||
+    (catalogFilter==='uncategorized'?p.catalog_category===null:p.catalog_category===catalogFilter)).sort(catalogSort);
+}
+function catalogProductMetadataHTML(p,{admin=false}={}){
+  const category=p.catalog_category===null?(admin?'Sem categoria':''):catalogCategoryLabel(p.catalog_category);
+  return (category||p.featured_slot!==null)?`<div class="catalog-meta">${category?`<span class="catalog-category">${escapeHTML(category)}</span>`:''}${p.featured_slot!==null?'<span class="catalog-featured">⭐ Destaque</span>':''}</div>`:'';
+}
 // 695.10.1 — produtos arquivados exclusivos do responsável.
 let remoteArchivedProducts=[],remoteArchivedStatus='unauthorized',remoteArchivedExpanded=false;
 function resetRemoteArchive(){
@@ -472,7 +546,7 @@ async function loadRemoteProducts({background = false} = {}) {
 
     if (isGuest) {
       const response = await fetch(
-        SUPABASE_URL + '/rest/v1/rpc/get_invited_products',
+        SUPABASE_URL + '/rest/v1/rpc/get_invited_catalog_products',
         {
           method: 'POST',
           headers: {
@@ -512,7 +586,7 @@ async function loadRemoteProducts({background = false} = {}) {
 
       const { data, error } = await client
         .from('products')
-        .select('id,name,price,stock,stock_version,is_active')
+        .select('id,name,price,stock,stock_version,is_active,catalog_category,featured_slot')
         .eq('is_active', true)
         .eq('store_id', storeId)
         .order('id', { ascending: true });
@@ -525,11 +599,11 @@ async function loadRemoteProducts({background = false} = {}) {
       if(request!==remoteRequest||!adminAccessToken||storeId!==ACTIVE_STORE_ID)return;
       try {
         const {data:archived,error:archiveError}=await client
-          .rpc('get_owned_archived_products',{p_store_id:storeId})
+          .rpc('get_owned_archived_catalog_products',{p_store_id:storeId})
           .abortSignal(AbortSignal.timeout(10000));
         if(request!==remoteRequest||!adminAccessToken)return;
         if(archiveError||!Array.isArray(archived)||archived.some(p=>
-          !p||p.is_active!==false||!Number.isSafeInteger(Number(p.id))||Number(p.id)<1||
+          !validCatalogMetadata(p)||p.is_active!==false||!Number.isSafeInteger(Number(p.id))||Number(p.id)<1||
           typeof p.name!=='string'||!Number.isFinite(Number(p.price))||Number(p.price)<0||
           !Number.isSafeInteger(Number(p.stock))||Number(p.stock)<0||
           !Number.isSafeInteger(Number(p.stock_version))||Number(p.stock_version)<0))
@@ -552,18 +626,17 @@ async function loadRemoteProducts({background = false} = {}) {
       return;
     }
 
-    if (!Array.isArray(rows)) {
+    if (!Array.isArray(rows) || rows.some(p=>
+      !validCatalogMetadata(p)||p.is_active!==true||
+      !Number.isSafeInteger(Number(p.id))||Number(p.id)<1||
+      typeof p.name!=='string'||!Number.isFinite(Number(p.price))||Number(p.price)<0||
+      !Number.isSafeInteger(Number(p.stock))||Number(p.stock)<0||
+      (!isGuest&&(!Number.isSafeInteger(Number(p.stock_version))||Number(p.stock_version)<0)))) {
       throw new Error('Resposta inválida.');
     }
-
-    remoteProducts = rows.filter(
-      p =>
-        p &&
-        typeof p.name === 'string' &&
-        Number.isFinite(Number(p.price)) &&
-        Number.isInteger(Number(p.stock)) &&
-        Number(p.stock) >= 0
-    );
+    const usedSlots=rows.filter(p=>p.featured_slot!==null).map(p=>p.featured_slot);
+    if(new Set(usedSlots).size!==usedSlots.length)throw new Error('Destaques inválidos.');
+    remoteProducts = rows;
 
     remoteStatus = 'ready';
     if(!isGuest&&remoteEditId!==null&&!remoteProducts.some(p=>Number(p.id)===remoteEditId)){
@@ -592,15 +665,17 @@ function remotePanelHTML(){
  if(remoteStatus==='loading')return '<div class="card remote-panel"><p class="muted">🔄 Buscando produtos da lojinha compartilhada...</p></div>';
  if(remoteStatus==='error')return '<div class="card remote-panel"><p class="muted">Não foi possível consultar os produtos online. Confira a conexão com a internet.</p><button class="button secondary" onclick="loadRemoteProducts()">Tentar novamente</button></div>';
  if(!remoteProducts.length)return '<div class="card remote-panel"><p class="muted">Ainda não há produtos ativos na lojinha.</p></div>';
- if(!inviteTokenFromURL)return '<p class="remote-caption">Visualização da vitrine · Pedidos somente pelo convite familiar.</p>'+[...remoteProducts].sort((a,b)=>Number(a.stock<=0)-Number(b.stock<=0)).map(p=>
-   `<article class="shop-card remote-shop-card">${remotePhotoSlot(Number(p.id),"shop")}<b>${escapeHTML(p.name)}</b><strong>${money(p.price)}</strong><small class="muted">${p.stock>0?'Disponível: '+p.stock+' un.':'Esgotado'}</small></article>`).join('');
- return '<p class="remote-caption">🛒 Produtos online · '+onlineCartUnits()+(onlineCartUnits()===1?' item':' itens')+' no carrinho</p>'+[...remoteProducts].sort((a,b)=>Number(a.stock<=0)-Number(b.stock<=0)).map(p=>{
+ const visible=visibleCatalogProducts();
+ const filter=catalogFilterHTML();
+ if(!inviteTokenFromURL)return filter+'<p class="remote-caption">Visualização da vitrine · Pedidos somente pelo convite familiar.</p>'+visible.map(p=>
+   `<article class="shop-card remote-shop-card">${remotePhotoSlot(Number(p.id),"shop")}<b>${escapeHTML(p.name)}</b>${catalogProductMetadataHTML(p)}<strong>${money(p.price)}</strong><small class="muted">${p.stock>0?'Disponível: '+p.stock+' un.':'Esgotado'}</small></article>`).join('');
+ return filter+'<p class="remote-caption">🛒 Produtos online · '+onlineCartUnits()+(onlineCartUnits()===1?' item':' itens')+' no carrinho</p>'+visible.map(p=>{
    const id=Number(p.id), qty=Number(onlineCart[String(id)]||0);
    const limit=Math.min(100,Number(p.stock));
    const locked=onlineOrderBusy || Boolean(onlinePending);
    const closed=onlineStoreStatus !== 'ready' || onlineStoreOpen !== true;
    const noAdd=locked || closed || qty>=limit;
-   return `<article class="shop-card remote-shop-card">${remotePhotoSlot(id,"shop")}<b>${escapeHTML(p.name)}</b><strong>${money(p.price)}</strong><small class="muted">${p.stock>0?'Disponível: '+p.stock+' un.':'Esgotado'}</small>
+   return `<article class="shop-card remote-shop-card">${remotePhotoSlot(id,"shop")}<b>${escapeHTML(p.name)}</b>${catalogProductMetadataHTML(p)}<strong>${money(p.price)}</strong><small class="muted">${p.stock>0?'Disponível: '+p.stock+' un.':'Esgotado'}</small>
    ${qty>0?`<div class="shop-qty"><button aria-label="Retirar uma unidade" ${locked?'disabled':''} onclick="removeOnlineCart(${id});render()">−</button><strong>${qty}</strong><button aria-label="Adicionar uma unidade" ${noAdd?'disabled':''} onclick="addOnlineCart(${id});render()">+</button></div><div class="shop-qty-caption">${qty===1?'1 unidade no carrinho':qty+' unidades no carrinho'}${qty===limit?' · Limite atingido':''}${closed?' · Lojinha fechada':''}</div>${qty>limit?`<div class="inline-warn" role="status">⚠️ Estoque insuficiente. ${limit===1?'Apenas 1 unidade disponível.':'Apenas '+limit+' unidades disponíveis.'}</div>`:''}`:`<button class="button" ${noAdd?'disabled':''} onclick="addOnlineCart(${id});render()">${locked?'Pedido pendente':p.stock<=0?'Esgotado':closed?'🔒 Lojinha fechada':'＋ Adicionar'}</button>`}</article>`;
  }).join('');
 }
@@ -1930,12 +2005,93 @@ function remoteArchiveControlsDisabled(){
   return Boolean(inviteTokenFromURL||!adminAccessToken||!ACTIVE_STORE_ID||remoteBusy||adminAuthOperation||
     adminOrderAction||onlineStoreBusy||inviteBusy||remoteStockPending()||remoteStatus!=='ready');
 }
+function syncRemoteCatalogDialog(){
+  if(remoteCatalogDialog&&!remoteCatalogDialog.current())remoteCatalogDialog.dispose();
+}
+function openRemoteCatalogEditor(id){
+  if(page!=='products'||remoteCatalogDialog||remotePhotoDialog||remoteArchiveControlsDisabled()||
+    remoteEditId!==null||!Number.isSafeInteger(id)||id<1)return;
+  const product=remoteProducts.find(p=>Number(p.id)===id);
+  if(!product||!validCatalogMetadata(product))return;
+  const generation=adminSessionGeneration,storeId=ACTIVE_STORE_ID,ownerId=ADMIN_USER_ID;
+  const snapshot={id,category:product.catalog_category,slot:product.featured_slot};
+  const modal=document.createElement('dialog');
+  modal.className='evo-photo-dialog catalog-editor';
+  modal.setAttribute('aria-labelledby','catalog-editor-title');
+  const used=catalogHighlightsCount(), featured=snapshot.slot!==null, full=used>=5&&!featured;
+  modal.innerHTML=`<h2 id="catalog-editor-title">Organizar produto</h2>
+    <p class="catalog-editor-name">${escapeHTML(product.name)}</p>
+    <div class="field"><label for="catalog-editor-category">Categoria</label>
+      <select id="catalog-editor-category"><option value="">Sem categoria</option>${Object.entries(CATALOG_CATEGORIES).map(([key,label])=>`<option value="${key}" ${key===snapshot.category?'selected':''}>${escapeHTML(label)}</option>`).join('')}</select>
+    </div>
+    <label class="catalog-feature-control"><input id="catalog-editor-feature" type="checkbox" ${featured?'checked':''} ${full?'disabled':''}><span>⭐ Destacar na vitrine</span></label>
+    <p class="muted">${used} de 5 destaques utilizados.${full?' Remova outro destaque para liberar uma vaga.':' Produtos esgotados ficam no final da vitrine.'}</p>
+    <p id="catalog-editor-message" class="tiny" role="status">Categoria e destaque são salvos separadamente dos outros dados do produto.</p>
+    <button type="button" id="catalog-editor-save" class="button">Salvar organização</button>
+    <button type="button" id="catalog-editor-close" class="button secondary">Cancelar</button>`;
+  let disposed=false, busy=false;
+  const sameScope=()=>!inviteTokenFromURL&&Boolean(adminAccessToken)&&ADMIN_USER_ID===ownerId&&
+    generation===adminSessionGeneration&&storeId===ACTIVE_STORE_ID&&page==='products';
+  const current=()=>!disposed&&sameScope();
+  const dispose=()=>{
+    if(disposed)return;
+    disposed=true;
+    if(remoteCatalogDialog?.dispose===dispose)remoteCatalogDialog=null;
+    try{if(modal.open)modal.close();}catch{}
+    modal.remove();
+  };
+  const get=name=>modal.querySelector('#catalog-editor-'+name);
+  remoteCatalogDialog={current,dispose};
+  modal.addEventListener('close',dispose);
+  modal.addEventListener('cancel',event=>{if(busy)event.preventDefault();});
+  get('close').addEventListener('click',()=>{if(!busy)dispose();});
+  get('save').addEventListener('click',async()=>{
+    if(!current()||busy||remoteArchiveControlsDisabled())return;
+    const category=get('category').value||null, featured=get('feature').checked;
+    if(category!==null&&!Object.hasOwn(CATALOG_CATEGORIES,category))return;
+    if(category===snapshot.category&&featured===(snapshot.slot!==null)){dispose();return;}
+    busy=true;remoteBusy=true;
+    for(const name of ['category','feature','save','close'])get(name).disabled=true;
+    get('message').textContent='Salvando organização...';
+    get('save').textContent='Aguarde...';
+    try{
+      const client=initializeSupabaseClient();
+      const {data:session,error:sessionError}=await client.auth.getSession();
+      if(!current())return;
+      if(sessionError||session?.session?.user?.id!==ownerId)throw new Error('Sessão inválida.');
+      const {data,error}=await client.rpc('set_owned_product_catalog',{
+        p_store_id:storeId,p_product_id:id,p_expected_category:snapshot.category,
+        p_expected_slot:snapshot.slot,p_category:category,p_featured:featured
+      }).abortSignal(AbortSignal.timeout(15000));
+      if(!current())return;
+      if(error?.message==='Limite de cinco produtos destacados atingido'){
+        remoteMessage='Limite de cinco destaques atingido. Remova outro destaque antes de tentar novamente.';
+      }else if(error?.message==='Produto alterado. Atualize os dados antes de editar'){
+        remoteMessage='O produto foi alterado em outro aparelho. Confira a lista atualizada antes de editar novamente.';
+      }else if(!error&&data===true){
+        remoteMessage='✅ Organização do produto salva!';
+      }else{
+        remoteMessage='Organização sem confirmação. Confira a lista atualizada antes de tentar novamente.';
+      }
+    }catch(e){
+      if(current())remoteMessage='Organização sem confirmação. Confira a lista atualizada antes de tentar novamente.';
+    }finally{
+      dispose();
+      if(sameScope()){
+        try{await loadRemoteProducts();}
+        finally{if(sameScope()){remoteBusy=false;render();}}
+      }
+    }
+  });
+  try{document.body.appendChild(modal);modal.showModal();}
+  catch(e){dispose();alert('Não foi possível abrir a organização do produto.');}
+}
 function remoteArchivedHTML(){
   if(remoteArchivedStatus==='loading')return '<p class="muted">Consultando produtos arquivados...</p>';
   if(remoteArchivedStatus==='error')return '<p class="inline-warn">Não foi possível consultar os produtos arquivados. Atualize a lista online.</p>';
   if(remoteArchivedStatus!=='ready')return '';
   const locked=remoteArchiveControlsDisabled()||remoteEditId!==null;
-  const cards=remoteArchivedProducts.map(p=>`<div class="item">${remotePhotoSlot(p.id)}<div class="grow"><b>${escapeHTML(p.name)}</b><small>${money(p.price)} · Estoque: ${escapeHTML(p.stock)}</small></div><button class="product-action" ${locked?'disabled':''} onclick="confirmRemoteProductActive(${Number(p.id)},true)">Reativar</button></div>`).join('');
+  const cards=remoteArchivedProducts.map(p=>`<div class="item">${remotePhotoSlot(p.id)}<div class="grow"><b>${escapeHTML(p.name)}</b><small>${money(p.price)} · Estoque: ${escapeHTML(p.stock)}</small>${catalogProductMetadataHTML(p,{admin:true})}</div><button class="product-action" ${locked?'disabled':''} onclick="confirmRemoteProductActive(${Number(p.id)},true)">Reativar</button></div>`).join('');
   return `<details style="margin:16px 0" ${remoteArchivedExpanded?'open':''} ontoggle="if(this.isConnected)remoteArchivedExpanded=this.open"><summary style="font-weight:800;cursor:pointer">📁 Produtos arquivados (${remoteArchivedProducts.length})</summary><div style="margin-top:10px">${remoteEditId!==null?'<p class="muted">Conclua ou cancele a edição antes de reativar produtos.</p>':''}${cards||'<p class="muted">Nenhum produto arquivado.</p>'}</div></details>`;
 }
 function confirmRemoteProductActive(id,active){
@@ -1947,7 +2103,7 @@ function confirmRemoteProductActive(id,active){
   const generation=adminSessionGeneration, storeId=ACTIVE_STORE_ID;
   askConfirm('📦',active?'Reativar produto?':'Arquivar produto?',
     active?`"${product.name}" voltará à vitrine com seu estoque e preço atuais.`:
-      `"${product.name}" sairá da vitrine. O estoque e o histórico serão preservados. Alterações não salvas neste formulário serão descartadas.`,
+      `"${product.name}" sairá da vitrine. O estoque, a categoria e o histórico serão preservados. Se estiver em destaque, a vaga será liberada. Alterações não salvas neste formulário serão descartadas.`,
     active?'Sim, reativar':'Sim, arquivar','Voltar',
     ()=>setRemoteProductActive(id,active,generation,storeId));
 }
@@ -1989,9 +2145,10 @@ async function setRemoteProductActive(id,active,generation,storeId){
 }
 function remoteAdminHTML(){
  if(!adminAccessToken||!ACTIVE_STORE_ID)return '<div class="card"><h2>☁️ Produtos compartilhados</h2><p class="muted">'+escapeHTML(adminAccessToken?(ownedStores.length?'Selecione sua lojinha em Minha conta e lojinhas para cadastrar e editar produtos online.':accountNotice||'Nenhuma lojinha disponível.'):'Entre pelo acesso do responsável para cadastrar e editar produtos online.')+'</p></div>';
- const list=remoteProducts.map(p=>`<div class="item">${remotePhotoSlot(p.id)}<div class="grow"><b>${escapeHTML(p.name)}</b><small>${money(p.price)} · Estoque: ${p.stock}</small></div><button class="product-action" onclick="remoteStartEdit(${Number(p.id)})">Editar ›</button></div>`).join('');
+ const catalogLocked=remoteArchiveControlsDisabled()||remoteEditId!==null;
+ const list=remoteProducts.map(p=>`<div class="item catalog-admin-item">${remotePhotoSlot(p.id)}<div class="grow"><b>${escapeHTML(p.name)}</b><small>${money(p.price)} · Estoque: ${p.stock}</small>${catalogProductMetadataHTML(p,{admin:true})}</div><div class="catalog-admin-actions"><button class="product-action" ${remoteBusy?'disabled':''} onclick="remoteStartEdit(${Number(p.id)})">Editar ›</button><button class="product-action" ${catalogLocked?'disabled':''} onclick="openRemoteCatalogEditor(${Number(p.id)})">Organizar</button></div></div>`).join('');
  const editing=remoteProducts.find(p=>Number(p.id)===remoteEditId);
- return `<section class="card"><h2>☁️ Produtos compartilhados</h2><p class="muted">Esses produtos aparecem na vitrine de todos os aparelhos. ${ONLINE_ORDER_ENABLED?'Pedidos online habilitados.':'Envio de pedidos online temporariamente indisponível.'}</p><p id="remote-admin-message" class="note" role="status">${escapeHTML(remoteMessage||'Edite um produto para adicionar ou trocar sua foto online.')}</p>${remoteStatus==='loading'?'<p class="muted">Carregando produtos...</p>':remoteStatus==='error'?'<p class="inline-warn">Falha ao carregar produtos online. Não cadastre novamente antes de conferir.</p>':list||'<p class="muted">Nenhum produto ativo online.</p>'}${remoteArchivedHTML()}<button class="button secondary" ${remoteBusy?'disabled':''} onclick="loadRemoteProducts()">🔄 Atualizar lista online</button><h2 style="margin-top:22px">${editing?'Editar produto online':'Novo produto online'}</h2><div class="field"><label for="remote-name">Nome</label><input id="remote-name" maxlength="80" value="${editing?escapeHTML(editing.name):''}" placeholder="Ex.: Suco de uva"></div><div class="field"><label for="remote-price">Preço de brincadeira (R$)</label><input id="remote-price" type="number" min="0" max="999999" step="0.01" value="${editing?editing.price:''}"></div>${editing?'':`<div class="field"><label for="remote-stock">Estoque</label><input id="remote-stock" type="number" min="0" max="999999" step="1" value="${editing?editing.stock:0}"></div>`} ${editing?`<button class="button secondary" type="button" ${remoteBusy||remoteStockPending()||!window.EvoPhotos||remoteStatus!=='ready'?'disabled':''} onclick="openRemoteProductPhoto(${Number(editing.id)})">📷 Gerenciar foto</button><p class="tiny">A foto é salva separadamente do nome e preço.</p>`:'<p class="tiny">Depois de cadastrar, toque em Editar para adicionar uma foto.</p>'}<button class="button" id="remote-save" onclick="remoteSave()" ${remoteBusy||remoteStockPending()?'disabled':''}>💾 ${editing?'Salvar alterações online':'Cadastrar online'}</button>${editing?'<button class="button secondary" onclick="remoteCancelEdit()">Cancelar edição</button>':''}${remoteStockHTML(editing)}${editing?`<button class="button secondary" ${remoteArchiveControlsDisabled()?'disabled':''} onclick="confirmRemoteProductActive(${Number(editing.id)},false)">📁 Arquivar produto</button>`:''}<p class="tiny">O cadastro local abaixo não é alterado automaticamente.</p></section>`;
+ return `<section class="card"><h2>☁️ Produtos compartilhados</h2><p class="muted">Esses produtos aparecem na vitrine de todos os aparelhos. ${ONLINE_ORDER_ENABLED?'Pedidos online habilitados.':'Envio de pedidos online temporariamente indisponível.'}</p><p id="remote-admin-message" class="note" role="status">${escapeHTML(remoteMessage||(editing?'Conclua ou cancele a edição para organizar o catálogo.':'Edite para gerenciar os dados e a foto. Organize para definir categoria e destaque.'))}</p>${remoteStatus==='ready'?'<p class="catalog-summary">⭐ '+catalogHighlightsCount()+' de 5 destaques utilizados</p>':''}${remoteStatus==='loading'?'<p class="muted">Carregando produtos...</p>':remoteStatus==='error'?'<p class="inline-warn">Falha ao carregar produtos online. Não cadastre novamente antes de conferir.</p>':list||'<p class="muted">Nenhum produto ativo online.</p>'}${remoteArchivedHTML()}<button class="button secondary" ${remoteBusy?'disabled':''} onclick="loadRemoteProducts()">🔄 Atualizar lista online</button><h2 style="margin-top:22px">${editing?'Editar produto online':'Novo produto online'}</h2><div class="field"><label for="remote-name">Nome</label><input id="remote-name" maxlength="80" value="${editing?escapeHTML(editing.name):''}" placeholder="Ex.: Suco de uva"></div><div class="field"><label for="remote-price">Preço de brincadeira (R$)</label><input id="remote-price" type="number" min="0" max="999999" step="0.01" value="${editing?editing.price:''}"></div>${editing?'':`<div class="field"><label for="remote-stock">Estoque</label><input id="remote-stock" type="number" min="0" max="999999" step="1" value="${editing?editing.stock:0}"></div>`} ${editing?`<button class="button secondary" type="button" ${remoteBusy||remoteStockPending()||!window.EvoPhotos||remoteStatus!=='ready'?'disabled':''} onclick="openRemoteProductPhoto(${Number(editing.id)})">📷 Gerenciar foto</button><p class="tiny">A foto é salva separadamente do nome e preço.</p>`:'<p class="tiny">Depois de cadastrar, use Editar para a foto e Organizar para categoria e destaque.</p>'}<button class="button" id="remote-save" onclick="remoteSave()" ${remoteBusy||remoteStockPending()?'disabled':''}>💾 ${editing?'Salvar alterações online':'Cadastrar online'}</button>${editing?'<button class="button secondary" onclick="remoteCancelEdit()">Cancelar edição</button>':''}${remoteStockHTML(editing)}${editing?`<button class="button secondary" ${remoteArchiveControlsDisabled()?'disabled':''} onclick="confirmRemoteProductActive(${Number(editing.id)},false)">📁 Arquivar produto</button>`:''}</section>`;
 }
 function remoteStartEdit(id){if(remoteBusy)return;remoteEditId=id;remoteMessage='';render();document.getElementById('remote-name')?.focus()}
 function remoteCancelEdit(){if(remoteBusy)return;remoteEditId=null;remoteMessage='';render()}
@@ -3065,6 +3222,7 @@ function performArchiveProduct(){
 
 
 function render(){
+ syncRemoteCatalogDialog();
  if (inviteTokenFromURL && (!familyGuestEntered || inviteValidationStatus !== 'valid')) {
     const message = inviteValidationStatus === 'pending'
       ? 'Verificando seu convite...'
