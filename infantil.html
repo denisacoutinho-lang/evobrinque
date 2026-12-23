@@ -84,6 +84,19 @@ form.details label{margin-top:12px}.stockbox{background:#f2f7ff;padding:14px;bor
 .sales-stat.total{grid-column:1/-1;background:#e1f7e9}
 .sales-stat.total strong{color:#087344;font-size:27px}
 [hidden]{display:none!important}
+/* 695.15.11 — organização do catálogo infantil */
+.catalog-summary{font-size:13px;font-weight:750;color:#795500;margin:10px 0}
+.catalog-meta{display:flex;gap:5px;flex-wrap:wrap;align-items:center;font-size:11px;line-height:1.35}
+.catalog-category,.catalog-featured{display:inline-block;padding:3px 6px;border-radius:7px;max-width:100%;overflow-wrap:anywhere}
+.catalog-category{background:#eaf1fa;color:#405c7d}
+.catalog-featured{background:#fff4d5;color:#795500;font-weight:800}
+.catalog-row-actions{display:flex;flex-direction:column;gap:6px;flex-shrink:0;align-self:center}
+.catalog-row-actions button.small{min-height:38px;padding:8px 10px;font-size:12px}
+.catalog-dialog select{width:100%;color:var(--navy);background:#fff;font:inherit;border:2px solid #dce5f0;border-radius:12px;padding:12px}
+.catalog-dialog #child-catalog-name{font-weight:750;overflow-wrap:anywhere}
+.catalog-check{display:flex;align-items:center;gap:9px;margin:18px 0 6px}
+.catalog-check input{width:24px;height:24px;flex-shrink:0;accent-color:var(--blue)}
+@media(max-width:360px){.product .row{gap:7px}.product .child-photo-thumb{width:46px;height:46px;flex-basis:46px}.catalog-row-actions button.small{padding:8px 6px}}
 </style>
 <script src="product-photos.js?v=695.11.10"></script>
 </head>
@@ -138,6 +151,7 @@ form.details label{margin-top:12px}.stockbox{background:#f2f7ff;padding:14px;bor
 <p id="products-loading" class="note" hidden>Carregando produtos...</p>
 <div id="products-data" hidden>
 <h3 class="section-title" id="active-heading">Produtos ativos</h3>
+<p id="catalog-summary" class="catalog-summary"></p>
 <div id="active-products"></div>
 <details id="archived-details">
 <summary id="archive-summary">📁 Produtos arquivados</summary>
@@ -205,7 +219,7 @@ form.details label{margin-top:12px}.stockbox{background:#f2f7ff;padding:14px;bor
 <button id="manage-product-photo" type="button" class="secondary" data-work>📷 Gerenciar foto</button>
 <p class="subtle">A foto é salva separadamente do nome e preço.</p>
 </div>
-<p id="child-new-photo-hint" class="subtle" hidden>Depois de salvar o produto, toque em Editar para adicionar uma foto.</p>
+<p id="child-new-photo-hint" class="subtle" hidden>Depois de salvar, use Editar para adicionar uma foto e Organizar para escolher categoria e destaque.</p>
 <div id="stock-management" hidden>
 <div class="stockbox">
 <p>Estoque atual</p>
@@ -260,6 +274,96 @@ let deviceKey=receivedDeviceKey||storedDevice();
 let sessionToken=null, sessionExpiry=0, epoch=0, busy=false, checking=false, actionBusy=false;
 let shop=null, products=[], productsReady=false, view='home', editor=null, pending=null;
 let actionText='', actionKind='';
+// 695.15.11 — mesma organização compartilhada com o responsável e os familiares.
+const CATALOG_CATEGORIES=Object.freeze({
+  brinquedos:'Brinquedos',alimentos_bebidas:'Alimentos e bebidas',
+  livros_papelaria:'Livros e papelaria',roupas_acessorios:'Roupas e acessórios',
+  casa_utilidades:'Casa e utilidades',outros:'Outros'
+});
+let childCatalogDialog=null;
+function validCatalogMetadata(p){
+  return Boolean(p)&&
+    (p.catalog_category===null||(typeof p.catalog_category==='string'&&Object.hasOwn(CATALOG_CATEGORIES,p.catalog_category)))&&
+    (p.featured_slot===null||(Number.isInteger(p.featured_slot)&&p.featured_slot>=1&&p.featured_slot<=5&&p.is_active===true));
+}
+function childCatalogHighlights(){
+  return products.filter(p=>p.is_active&&p.featured_slot!==null).length;
+}
+function productCatalogLabels(p){
+  const meta=document.createElement('div');meta.className='catalog-meta';
+  const category=document.createElement('span');category.className='catalog-category';
+  category.textContent=p.catalog_category===null?'Sem categoria':CATALOG_CATEGORIES[p.catalog_category];
+  meta.append(category);
+  if(p.featured_slot!==null){
+    const featured=document.createElement('span');featured.className='catalog-featured';featured.textContent='⭐ Destaque';
+    meta.append(featured);
+  }
+  return meta;
+}
+function openChildCatalogEditor(productId){
+  if(!canAct()||view!=='products'||!productsReady||childCatalogDialog||childPhotoDialog||!validId(productId))return;
+  const p=products.find(p=>p.id===productId&&p.is_active);
+  if(!p||!validCatalogMetadata(p))return;
+  const scope={epoch,storeId:shop.store_id,token:sessionToken};
+  const snapshot={id:p.id,category:p.catalog_category,slot:p.featured_slot};
+  const used=childCatalogHighlights(),full=used>=5&&snapshot.slot===null;
+  const modal=document.createElement('dialog');
+  modal.className='child-photo-dialog catalog-dialog';
+  modal.setAttribute('aria-labelledby','child-catalog-title');
+  modal.innerHTML=`<h2 id="child-catalog-title">Organizar produto</h2>
+    <p id="child-catalog-name"></p>
+    <label for="child-catalog-category">Categoria</label>
+    <select id="child-catalog-category"><option value="">Sem categoria</option></select>
+    <label class="catalog-check"><input type="checkbox" id="child-catalog-feature"><span>⭐ Destacar na vitrine</span></label>
+    <p class="subtle" id="child-catalog-limit"></p>
+    <p class="subtle">Os produtos esgotados ficam no final da vitrine. Organizar não muda o estoque nem o preço.</p>
+    <button id="child-catalog-save" type="button">Salvar organização</button>
+    <button id="child-catalog-cancel" type="button" class="secondary">Cancelar</button>`;
+  const get=name=>modal.querySelector('#child-catalog-'+name);
+  get('name').textContent=p.name;
+  for(const [key,label] of Object.entries(CATALOG_CATEGORIES)){
+    const option=document.createElement('option');option.value=key;option.textContent=label;
+    get('category').append(option);
+  }
+  get('category').value=snapshot.category??'';
+  get('feature').checked=snapshot.slot!==null;
+  get('limit').textContent=used+' de 5 destaques utilizados.'+(full?' Retire outro destaque para liberar uma vaga.':'');
+  let disposed=false;
+  const current=()=>!disposed&&epoch===scope.epoch&&sessionToken===scope.token&&shop?.store_id===scope.storeId&&view==='products';
+  const dispose=()=>{
+    if(disposed)return;
+    disposed=true;
+    if(childCatalogDialog?.dispose===dispose)childCatalogDialog=null;
+    try{if(modal.open)modal.close();}catch{}
+    modal.remove();
+  };
+  const controls=()=>{
+    if(!current()){dispose();return;}
+    const blocked=checking||actionBusy||photoMutationBusy||!!pending||!productsReady;
+    get('category').disabled=blocked;get('feature').disabled=blocked||full;get('save').disabled=blocked;
+  };
+  childCatalogDialog={dispose,controls,current};
+  modal.addEventListener('close',dispose);
+  get('cancel').addEventListener('click',dispose);
+  get('save').addEventListener('click',()=>{
+    if(!current()||!canAct()||!productsReady)return;
+    const latest=products.find(p=>p.id===snapshot.id&&p.is_active);
+    if(!latest||latest.catalog_category!==snapshot.category||latest.featured_slot!==snapshot.slot){
+      dispose();showAction('O produto mudou em outro aparelho. Abra Organizar novamente.','error');return;
+    }
+    const category=get('category').value||null,featured=get('feature').checked;
+    if(category!==null&&!Object.hasOwn(CATALOG_CATEGORIES,category))return;
+    if(full&&featured)return;
+    if(category===snapshot.category&&featured===(snapshot.slot!==null)){dispose();return;}
+    dispose();
+    beginAction('set_child_product_catalog',{
+      p_product_id:snapshot.id,p_expected_category:snapshot.category,p_expected_slot:snapshot.slot,
+      p_category:category,p_featured:featured
+    },'boolean','Organização do produto salva!','products');
+  });
+  try{document.body.append(modal);modal.showModal();controls();}
+  catch{dispose();showAction('Não foi possível abrir a organização do produto.','error');}
+}
 // 695.11.15 — fotos compartilhadas no acesso infantil.
 // A sessao infantil nunca e armazenada no navegador.
 let childPhotos={scope:null,signature:'',status:'idle',items:new Map(),expiresAt:0,request:0};
@@ -509,9 +613,11 @@ function updateControls(){
   el('cancel-check').disabled=actionBusy||photoMutationBusy;
   el('manage-product-photo').disabled=blocked||checking||!window.EvoPhotos||!editor;
   childPhotoDialog?.controls();
+  childCatalogDialog?.controls();
   renderNotice();
 }
 function clearShop(){
+  childCatalogDialog?.dispose();
   clearChildPhotos();
   shop=null;products=[];productsReady=false;
   orderRows=[];orderCounts=null;ordersReady=false;orderMore=false;
@@ -563,7 +669,7 @@ function validContext(x){
 function validProduct(p){
   return p&&validId(p.id)&&typeof p.name==='string'&&p.name.length>0&&
     typeof p.price==='number'&&Number.isFinite(p.price)&&p.price>=0&&
-    int(p.stock)&&int(p.stock_version)&&typeof p.is_active==='boolean';
+    int(p.stock)&&int(p.stock_version)&&typeof p.is_active==='boolean'&&validCatalogMetadata(p);
 }
 function viewPanels(){
   el('home-panel').hidden=view!=='home';
@@ -597,7 +703,7 @@ function productRow(p){
   const name=document.createElement('div');name.className='product-name';name.textContent=p.name;
   const detail=document.createElement('p');
   detail.textContent=money(p.price)+' · Estoque: '+p.stock;
-  info.append(name,detail);
+  info.append(name,detail,productCatalogLabels(p));
   const button=document.createElement('button');button.type='button';button.className='small secondary';button.dataset.work='';
   button.textContent=p.is_active?'Editar ›':'Reativar';
   button.setAttribute('aria-label',(p.is_active?'Editar ':'Reativar ')+p.name);
@@ -607,13 +713,20 @@ function productRow(p){
     if(!confirm('Reativar '+p.name+' na sua lojinha?'))return;
     beginAction('set_child_product_active',{p_product_id:p.id,p_is_active:true},'boolean','Produto reativado!','products');
   });
-  row.append(childPhotoSlot(p.id),info,button);div.append(row);return div;
+  const actions=document.createElement('div');actions.className='catalog-row-actions';actions.append(button);
+  if(p.is_active){
+    const organize=document.createElement('button');organize.type='button';organize.className='small secondary';organize.dataset.work='';
+    organize.textContent='Organizar';organize.setAttribute('aria-label','Organizar '+p.name);
+    organize.addEventListener('click',()=>openChildCatalogEditor(p.id));actions.append(organize);
+  }
+  row.append(childPhotoSlot(p.id),info,actions);div.append(row);return div;
 }
 function renderProducts(){
   const a=el('active-products'),b=el('archived-products');
   a.replaceChildren();b.replaceChildren();
   const active=products.filter(p=>p.is_active),archived=products.filter(p=>!p.is_active);
   el('active-heading').textContent='Produtos ativos ('+active.length+')';
+  el('catalog-summary').textContent='⭐ '+childCatalogHighlights()+' de 5 destaques utilizados';
   el('archive-summary').textContent='📁 Produtos arquivados ('+archived.length+')';
   for(const p of active)a.append(productRow(p));
   for(const p of archived)b.append(productRow(p));
@@ -806,16 +919,18 @@ async function refreshContext(){
       const entering=!productsReady;
       if(!productsReady){el('products-loading').hidden=false;el('products-data').hidden=true;}
       try{
-        const rowsP=await rpc('get_child_products',{p_session_token:token});
+        const rowsP=await rpc('get_child_catalog_products',{p_session_token:token});
         if(!current())return;
         if(!Array.isArray(rowsP)||!rowsP.every(validProduct)||new Set(rowsP.map(p=>p.id)).size!==rowsP.length)throw new Error('lista inválida');
+        const slots=rowsP.filter(p=>p.featured_slot!==null).map(p=>p.featured_slot);
+        if(new Set(slots).size!==slots.length)throw new Error('destaques inválidos');
         products=rowsP;productsReady=true;renderProducts();
         void loadChildPhotos({force:entering});
         if(actionText==='Não foi possível carregar os produtos. Toque em Atualizar.')showAction();
       }catch{
         if(!current())return;
         products=[];productsReady=false;el('products-data').hidden=true;el('products-loading').hidden=true;
-        clearChildPhotos();
+        childCatalogDialog?.dispose();clearChildPhotos();
         if(!pending)showAction('Não foi possível carregar os produtos. Toque em Atualizar.','error');
       }
     }
@@ -837,6 +952,7 @@ function canAct(){
   return !!(sessionToken&&shop&&!checking&&!actionBusy&&!photoMutationBusy&&!pending);
 }
 function showView(next,clear=true){
+  childCatalogDialog?.dispose();
   if(view==='sales'&&next!=='sales')clearSales();
   view=next;if(clear)showAction();viewPanels();
   if(next==='products'){
@@ -881,6 +997,8 @@ function requestId(){
 }
 const messages={
   'Dados do produto invalidos':'Confira o nome, o preço e o estoque.',
+  'Dados de organizacao invalidos':'Confira a categoria e o destaque.',
+  'Limite de cinco produtos destacados atingido':'Você já usou os cinco destaques. Retire outro destaque para liberar uma vaga.',
   'Produto com este nome ja existe':'Já existe um produto ativo com esse nome.',
   'Limite de produtos atingido':'Sua lojinha já tem 100 produtos ativos.',
   'Produto indisponivel ou acesso nao autorizado':'Este produto não está disponível. Atualize a lista.',
@@ -1058,7 +1176,7 @@ el('correct-form').addEventListener('submit',event=>{
 });
 el('archive-product').addEventListener('click',()=>{
   if(!canAct()||!editor)return;
-  if(!confirm('Arquivar '+editor.name+'? Ele sairá da vitrine, mas seu estoque e histórico serão preservados.'))return;
+  if(!confirm('Arquivar '+editor.name+'? Ele sairá da vitrine, mas seu estoque, categoria e histórico serão preservados. Se estiver em destaque, a vaga será liberada.'))return;
   beginAction('set_child_product_active',{p_product_id:editor.id,p_is_active:false},'boolean','Produto arquivado!','products');
 });
 el('retry-action').addEventListener('click',runPending);
