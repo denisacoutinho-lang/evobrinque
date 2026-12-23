@@ -101,6 +101,7 @@ form.details label{margin-top:12px}.stockbox{background:#f2f7ff;padding:14px;bor
 </form>
 <p id="entry-notice" class="note" role="status" aria-live="polite" hidden></p>
 <button type="button" class="secondary" id="forget" hidden>Remover autorização deste aparelho</button>
+<button type="button" class="secondary" id="entry-home" hidden>← Voltar à tela inicial</button>
 </section>
 <section id="dashboard" hidden>
 <div class="card hero">
@@ -531,6 +532,8 @@ function showEntry(text='',error=false){
   clearShop();
   el('entry').hidden=false;el('dashboard').hidden=true;el('checking').hidden=true;
   el('pin-form').hidden=!deviceKey;el('forget').hidden=!deviceKey;
+  // 695.14.9 — retorno disponível somente fora de um aparelho autorizado.
+  el('entry-home').hidden=Boolean(deviceKey||sessionToken);
   el('entry-help').textContent=deviceKey?'Digite os seis números do seu PIN para entrar.':'Peça ao seu responsável o link de autorização para abrir sua lojinha neste aparelho.';
   el('pin').value='';notice(text,error);updateControls();
 }
@@ -1070,6 +1073,10 @@ async function logout(){
 el('logout').addEventListener('click',logout);
 el('cancel-check').addEventListener('click',logout);
 el('retry').addEventListener('click',refreshContext);
+el('entry-home').addEventListener('click',()=>{
+  if(deviceKey||sessionToken||busy||checking||actionBusy||photoMutationBusy||pending)return;
+  window.location.assign('./');
+});
 el('forget').addEventListener('click',()=>{
   if(busy||sessionToken)return;
   if(!confirm('Remover a autorização deste aparelho? Você precisará de um novo link do responsável.'))return;
