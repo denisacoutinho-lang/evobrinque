@@ -124,12 +124,23 @@
 .family-order-pagination{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:12px}
 .family-order-pagination .button{width:auto;flex:1;min-width:110px}
 .family-order-pagination span{font-size:13px;color:#4f6381}
+/* 695.14.1 — entradas de acesso */
+.entry-access{display:flex;flex-direction:column;gap:14px}
+.entry-choice{display:flex;align-items:center;text-align:left;gap:13px;width:100%;padding:17px 14px;border:0;border-radius:18px;background:#e5effc;color:#153178;cursor:pointer}
+.entry-choice.child-entry{background:#e7f6ed}
+.entry-choice .entry-icon{font-size:30px;flex-shrink:0}
+.entry-choice strong{display:block;font-size:17px;line-height:1.25}
+.entry-choice small{display:block;font-size:13px;line-height:1.45;margin-top:5px;color:#4c6385;font-weight:500}
+.entry-choice .entry-arrow{font-size:26px;margin-left:auto}
+.entry-invite{padding:13px 2px 0;border-top:1px solid #e3ebf2}
+.entry-invite p{margin-bottom:0}
+.home-screen>.button{margin:0 0 14px}
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2"></script>
 <script src="responsible-registration.js"></script>
 <script src="responsible-signup.js"></script>
 <script src="product-photos.js?v=695.11.10"></script>
-</head><body><main class="app"><div class="brand">🛒 Evo<span>brinque</span></div><div class="tag">BRINCAR · APRENDER · CRESCER</div><div id="view"></div><div class="foot">Protótipo local · Pedidos de brincadeira · Sem compras reais</div></main>
+</head><body><main class="app"><div class="brand">🛒 Evo<span>brinque</span></div><div class="tag">BRINCAR · APRENDER · CRESCER</div><div id="view"></div><div class="foot">Pedidos de brincadeira · Sem compras reais</div></main>
 <script>
 // V1.5.3: chave publicável; nunca colocar chave secreta neste arquivo.
 const SUPABASE_URL='https://qulltcckmrkawsyxbfux.supabase.co';
@@ -157,10 +168,11 @@ function initializeSupabaseClient() {
 
         
     if (event === 'SIGNED_OUT' || (adminAccessToken && session?.user?.id && session.user.id!==ADMIN_USER_ID)) {
+      const wasConnected=Boolean(adminAccessToken);
       adminSessionGeneration++;
       adminAccessToken = null;
       ADMIN_USER_ID=null; ACTIVE_STORE_ID=null; ownedStores=[]; STOCK_PENDING_KEY=''; STOCK_TRACE_KEY='';
-      if(page==='sales')page='home';
+      if(wasConnected||adminAuthOperation==='logout'||page!=='account')page='home';
       resetAdminOrders();
       adminEmail = ''; accountNotice='';
 
@@ -579,7 +591,9 @@ function remotePanelHTML(){
   }
  if(remoteStatus==='loading')return '<div class="card remote-panel"><p class="muted">🔄 Buscando produtos da lojinha compartilhada...</p></div>';
  if(remoteStatus==='error')return '<div class="card remote-panel"><p class="muted">Não foi possível consultar os produtos online. Confira a conexão com a internet.</p><button class="button secondary" onclick="loadRemoteProducts()">Tentar novamente</button></div>';
- if(!remoteProducts.length)return '<div class="card remote-panel"><p class="muted">Ainda não há produtos ativos no banco online.</p></div>';
+ if(!remoteProducts.length)return '<div class="card remote-panel"><p class="muted">Ainda não há produtos ativos na lojinha.</p></div>';
+ if(!inviteTokenFromURL)return '<p class="remote-caption">Visualização da vitrine · Pedidos somente pelo convite familiar.</p>'+[...remoteProducts].sort((a,b)=>Number(a.stock<=0)-Number(b.stock<=0)).map(p=>
+   `<article class="shop-card remote-shop-card">${remotePhotoSlot(Number(p.id),"shop")}<b>${escapeHTML(p.name)}</b><strong>${money(p.price)}</strong><small class="muted">${p.stock>0?'Disponível: '+p.stock+' un.':'Esgotado'}</small></article>`).join('');
  return '<p class="remote-caption">🛒 Produtos online · '+onlineCartUnits()+(onlineCartUnits()===1?' item':' itens')+' no carrinho</p>'+[...remoteProducts].sort((a,b)=>Number(a.stock<=0)-Number(b.stock<=0)).map(p=>{
    const id=Number(p.id), qty=Number(onlineCart[String(id)]||0);
    const limit=Math.min(100,Number(p.stock));
@@ -635,7 +649,7 @@ function finishAdminAuthOperation() {
 function adminPanelHTML(){
  
 if(adminAccessToken)return `<section class="card admin-login">
-<h2>🔐 Acesso administrativo</h2>
+<h2>🔐 Sua conta</h2>
 <p class="admin-ok">✅ Conectado${adminEmail?' como '+escapeHTML(adminEmail):''}.</p>
 <p class="muted">${escapeHTML(accountNotice)}</p>
 ${responsibleRegistrationComplete===true
@@ -676,10 +690,11 @@ ${ACTIVE_STORE_ID ? `
 <button class="button secondary" onclick="generateFamilyInvite()">🔗 Gerar convite para familiares</button>
 
 ${familyInviteToken ? '<button class="button secondary" onclick="copyFamilyInvite()">📋 Copiar convite</button>' : ''}` : ''}
+${adminDashboardReady()?'<button class="button" onclick="go(\'home\')">Abrir painel da lojinha</button>':''}
 <button class="button secondary" id="admin-logout" onclick="adminLogout()" ${adminAuthOperation ? 'disabled' : ''}>${adminAuthOperation === 'logout' ? 'Encerrando sessão...' : 'Sair da conta'}</button>
 
 </section>`;
- return `<section class="card admin-login"><h2>🔐 Acesso administrativo</h2><p class="muted">Entre com sua conta de responsável ou crie uma nova. Os produtos locais continuam funcionando normalmente.</p><form onsubmit="adminLogin(event)"><div class="field"><label for="admin-email">E-mail</label><input id="admin-email" type="email" autocomplete="username" required maxlength="254" placeholder="E-mail da conta administrativa"></div><div class="field"><label for="admin-password">Senha</label><input id="admin-password" type="password" autocomplete="current-password" required placeholder="Senha da conta administrativa"></div><p class="admin-error" id="admin-error" role="alert">${escapeHTML(accountNotice)}</p><button class="button" id="admin-submit" type="submit" ${adminAuthOperation ? 'disabled' : ''}>${adminAuthOperation ? 'Aguarde, verificando acesso...' : 'Entrar como administrador'}</button></form>
+ return `<section class="card admin-login"><h2>🔐 Entre na sua conta</h2><p class="muted">Entre com sua conta de responsável ou crie uma nova.</p><form onsubmit="adminLogin(event)"><div class="field"><label for="admin-email">E-mail</label><input id="admin-email" type="email" autocomplete="username" required maxlength="254" placeholder="E-mail da conta administrativa"></div><div class="field"><label for="admin-password">Senha</label><input id="admin-password" type="password" autocomplete="current-password" required placeholder="Senha da conta administrativa"></div><p class="admin-error" id="admin-error" role="alert">${escapeHTML(accountNotice)}</p><button class="button" id="admin-submit" type="submit" ${adminAuthOperation ? 'disabled' : ''}>${adminAuthOperation ? 'Aguarde, verificando acesso...' : 'Entrar como administrador'}</button></form>
 <button class="button secondary" id="admin-recovery" type="button" onclick="openResponsibleRecovery()" ${adminAuthOperation ? 'disabled' : ''}>🔑 Esqueci minha senha</button>
 <button class="button secondary" id="admin-signup" type="button" onclick="openResponsibleSignup()" ${adminAuthOperation ? 'disabled' : ''}>👤 Criar conta do responsável</button>
 <p class="tiny">A senha não é salva neste aparelho.</p>
@@ -774,6 +789,7 @@ async function adminLogin(event) {
     await loadOwnedStores();
 
     if (!isCurrentAttempt() || !adminAccessToken) return;
+    if(!adminDashboardReady())page='account';
 
     render();
     loadRemoteProducts();
@@ -819,7 +835,7 @@ async function adminLogout() {
     adminSessionGeneration++;
     adminAccessToken = null;
       ADMIN_USER_ID=null; ACTIVE_STORE_ID=null; ownedStores=[]; STOCK_PENDING_KEY=''; STOCK_TRACE_KEY='';
-      if(page==='sales')page='home';
+      page='home';
       resetAdminOrders();
     adminEmail = '';
 
@@ -904,11 +920,12 @@ async function restoreAdminSession() {
     adminAccessToken = currentData.session.access_token;
     adminEmail = userData.user.email || '';
 
-    if(authCallback?.type==='signup') page='products';
+    if(authCallback?.type==='signup') page='account';
 
     await loadOwnedStores();
 
     if (!isCurrentAttempt() || !adminAccessToken) return;
+    if(!adminDashboardReady())page='account';
 
     render();
     loadRemoteProducts();
@@ -920,7 +937,7 @@ async function restoreAdminSession() {
     accountNotice='Não foi possível confirmar a sessão. Entre novamente.';
     adminAccessToken = null;
       ADMIN_USER_ID=null; ACTIVE_STORE_ID=null; ownedStores=[]; STOCK_PENDING_KEY=''; STOCK_TRACE_KEY='';
-      if(page==='sales')page='home';
+      if(page!=='account')page='home';
       resetAdminOrders();
     adminEmail = '';
     onlineStoreOpen = null;
@@ -1693,7 +1710,7 @@ async function loadOnlineStoreStatus({background = false} = {}) {
     clearTimeout(timeout);
     if (
       isCurrentSession() &&
-      (['home','products','preview','cart','online-checkout'].includes(page)) &&
+      (['home','account','products','preview','cart','online-checkout'].includes(page)) &&
       (!background || previousStatus !== onlineStoreStatus || previousOpen !== onlineStoreOpen)
     ) {
       if (background && isGuest && !onlineOrderReceipt && !onlinePending) onlineOrderNotice = '';
@@ -1971,7 +1988,7 @@ async function setRemoteProductActive(id,active,generation,storeId){
   }
 }
 function remoteAdminHTML(){
- if(!adminAccessToken||!ACTIVE_STORE_ID)return '<div class="card"><h2>☁️ Produtos compartilhados</h2><p class="muted">'+escapeHTML(adminAccessToken?(ownedStores.length?'Selecione sua lojinha acima para cadastrar e editar produtos online.':accountNotice||'Nenhuma lojinha disponível.'):'Entre como administrador acima para cadastrar e editar produtos online.')+'</p></div>';
+ if(!adminAccessToken||!ACTIVE_STORE_ID)return '<div class="card"><h2>☁️ Produtos compartilhados</h2><p class="muted">'+escapeHTML(adminAccessToken?(ownedStores.length?'Selecione sua lojinha em Minha conta e lojinhas para cadastrar e editar produtos online.':accountNotice||'Nenhuma lojinha disponível.'):'Entre pelo acesso do responsável para cadastrar e editar produtos online.')+'</p></div>';
  const list=remoteProducts.map(p=>`<div class="item">${remotePhotoSlot(p.id)}<div class="grow"><b>${escapeHTML(p.name)}</b><small>${money(p.price)} · Estoque: ${p.stock}</small></div><button class="product-action" onclick="remoteStartEdit(${Number(p.id)})">Editar ›</button></div>`).join('');
  const editing=remoteProducts.find(p=>Number(p.id)===remoteEditId);
  return `<section class="card"><h2>☁️ Produtos compartilhados</h2><p class="muted">Esses produtos aparecem na vitrine de todos os aparelhos. ${ONLINE_ORDER_ENABLED?'Pedidos online habilitados.':'Envio de pedidos online temporariamente indisponível.'}</p><p id="remote-admin-message" class="note" role="status">${escapeHTML(remoteMessage||'Edite um produto para adicionar ou trocar sua foto online.')}</p>${remoteStatus==='loading'?'<p class="muted">Carregando produtos...</p>':remoteStatus==='error'?'<p class="inline-warn">Falha ao carregar produtos online. Não cadastre novamente antes de conferir.</p>':list||'<p class="muted">Nenhum produto ativo online.</p>'}${remoteArchivedHTML()}<button class="button secondary" ${remoteBusy?'disabled':''} onclick="loadRemoteProducts()">🔄 Atualizar lista online</button><h2 style="margin-top:22px">${editing?'Editar produto online':'Novo produto online'}</h2><div class="field"><label for="remote-name">Nome</label><input id="remote-name" maxlength="80" value="${editing?escapeHTML(editing.name):''}" placeholder="Ex.: Suco de uva"></div><div class="field"><label for="remote-price">Preço de brincadeira (R$)</label><input id="remote-price" type="number" min="0" max="999999" step="0.01" value="${editing?editing.price:''}"></div>${editing?'':`<div class="field"><label for="remote-stock">Estoque</label><input id="remote-stock" type="number" min="0" max="999999" step="1" value="${editing?editing.stock:0}"></div>`} ${editing?`<button class="button secondary" type="button" ${remoteBusy||remoteStockPending()||!window.EvoPhotos||remoteStatus!=='ready'?'disabled':''} onclick="openRemoteProductPhoto(${Number(editing.id)})">📷 Gerenciar foto</button><p class="tiny">A foto é salva separadamente do nome e preço.</p>`:'<p class="tiny">Depois de cadastrar, toque em Editar para adicionar uma foto.</p>'}<button class="button" id="remote-save" onclick="remoteSave()" ${remoteBusy||remoteStockPending()?'disabled':''}>💾 ${editing?'Salvar alterações online':'Cadastrar online'}</button>${editing?'<button class="button secondary" onclick="remoteCancelEdit()">Cancelar edição</button>':''}${remoteStockHTML(editing)}${editing?`<button class="button secondary" ${remoteArchiveControlsDisabled()?'disabled':''} onclick="confirmRemoteProductActive(${Number(editing.id)},false)">📁 Arquivar produto</button>`:''}<p class="tiny">O cadastro local abaixo não é alterado automaticamente.</p></section>`;
@@ -2700,7 +2717,7 @@ function selectAdminOrdersTab(t){if(!Object.hasOwn(adminOrderLabels,t))return;ad
 function adminOrdersHTML(){return '<section class="card" id="admin-orders-panel">'+adminOrdersContent()+'</section>';}
 function adminOrdersContent(){
   const heading='<h2>☁️ Pedidos online</h2>'+(adminAccessToken&&!inviteTokenFromURL&&adminOrderNotice?'<p class="note" role="status">'+escapeHTML(adminOrderNotice)+'</p>':'');
-  if(inviteTokenFromURL||!adminAccessToken||!ACTIVE_STORE_ID)return heading+'<p class="muted">'+escapeHTML(adminAccessToken&&!inviteTokenFromURL?(ownedStores.length?'Selecione sua lojinha para consultar pedidos online.':accountNotice||'Nenhuma lojinha disponível.'):'Entre como administrador para consultar pedidos online.')+'</p><button class="button secondary" onclick="go(\'products\')">Acessar administração</button>';
+  if(inviteTokenFromURL||!adminAccessToken||!ACTIVE_STORE_ID)return heading+'<p class="muted">'+escapeHTML(adminAccessToken&&!inviteTokenFromURL?(ownedStores.length?'Selecione sua lojinha para consultar pedidos online.':accountNotice||'Nenhuma lojinha disponível.'):'Entre como administrador para consultar pedidos online.')+'</p><button class="button secondary" onclick="go(\'account\')">Acessar administração</button>';
   const refresh='<button class="button secondary" onclick="loadAdminOrders()" '+(adminOrdersBusy||adminOrderAction?'disabled':'')+'>'+(adminOrdersBusy?'Atualizando...':'🔄 Atualizar pedidos')+'</button>';
   if(adminOrdersStatus==='loading'||adminOrdersStatus==='unauthorized')return heading+'<p class="muted">Consultando pedidos online...</p>'+refresh;
   if(adminOrdersStatus==='error')return heading+'<p class="inline-warn" role="alert">Não foi possível consultar os pedidos. Confira a conexão e o acesso administrativo.</p>'+refresh;
@@ -2748,7 +2765,7 @@ function updateAdminSalesUI(){
 function adminSalesHTML(){return '<section class="card" id="admin-sales-panel">'+adminSalesContent()+'</section>';}
 function adminSalesContent(){
   const ctx=adminSalesContext();
-  if(!ctx)return '<p class="muted">Selecione uma lojinha no acesso administrativo para consultar suas vendas online.</p><button class="button secondary" onclick="go(\'products\')">Acessar administração</button>';
+  if(!ctx)return '<p class="muted">Selecione uma lojinha no acesso administrativo para consultar suas vendas online.</p><button class="button secondary" onclick="go(\'account\')">Acessar administração</button>';
   const heading='<h2>☁️ '+escapeHTML(ctx.store.store_name)+'</h2><p class="muted">Acompanhe as vendas online. Só entram os pedidos entregues.</p>';
   const refresh='<button class="button secondary" onclick="refreshAdminSales()" '+(adminSalesBusy?'disabled':'')+'>'+(adminSalesBusy?'Atualizando...':'🔄 Atualizar vendas')+'</button>';
   if(adminSalesScope!==ctx.scope||adminSalesStatus==='idle'||adminSalesStatus==='loading')return heading+refresh+'<p class="muted" role="status">Consultando vendas online...</p>';
@@ -2929,20 +2946,53 @@ let page='home',tab='Novos',opened=true,shopName='Mercadinho da Mimizinha',color
 const money=v=>Number(v).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const root=document.getElementById('view');
 const header=name=>`<div class="top">${inviteTokenFromURL && page==='preview'?'':`<button class="back" onclick="go('${inviteTokenFromURL ? 'preview' : 'home'}')" aria-label="Voltar">←</button>`}<h1>${name}</h1></div>`;
+// 695.14.1 — entrada separada e painel exclusivamente online.
+// O protótipo local fica fora das rotas públicas, sem apagar seus dados.
+function adminDashboardReady(){
+  return !inviteTokenFromURL&&Boolean(adminAccessToken)&&responsibleRegistrationComplete===true&&
+    Number.isSafeInteger(ACTIVE_STORE_ID)&&ownedStores.some(s=>s.store_id===ACTIVE_STORE_ID);
+}
+function canNavigateEvobrinque(target){
+  if(inviteTokenFromURL)return familyGuestEntered&&inviteValidationStatus==='valid'&&
+    ['preview','cart','online-checkout','family-orders'].includes(target);
+  if(['home','account'].includes(target))return true;
+  return adminDashboardReady()&&['products','orders','sales','preview'].includes(target);
+}
+function openChildEntry(){
+  if(inviteTokenFromURL||adminAccessToken||adminAuthOperation)return;
+  window.location.assign('infantil.html');
+}
+function entryHomeHTML(){
+  return `<div class="home-screen"><section class="card hero"><div class="art" aria-hidden="true">🏪 🧸</div><h1>Bem-vindo ao Evobrinque!</h1><p>Como você quer entrar?</p></section>
+  <section class="card entry-access">
+  <button type="button" class="entry-choice" onclick="go('account')"><span class="entry-icon" aria-hidden="true">👤</span><span><strong>Acesso do responsável</strong><small>Gerencie suas lojinhas e autorize aparelhos.</small></span><span class="entry-arrow" aria-hidden="true">›</span></button>
+  <button type="button" class="entry-choice child-entry" onclick="openChildEntry()"><span class="entry-icon" aria-hidden="true">🧸</span><span><strong>Acesso infantil</strong><small>Abra sua lojinha em um aparelho autorizado.</small></span><span class="entry-arrow" aria-hidden="true">›</span></button>
+  <div class="entry-invite"><b>🔗 Acesso familiar</b><p class="muted">Abra o link de convite enviado pelo responsável para visitar a lojinha.</p></div>
+  </section></div>`;
+}
+function adminHomeHTML(){
+  const ready=adminDashboardReady(),store=ready?ownedStores.find(s=>s.store_id===ACTIVE_STORE_ID):null;
+  const state=onlineStoreStatus==='ready'?(onlineStoreOpen?'🟢 Lojinha online aberta':'🔴 Lojinha online fechada'):onlineStoreStatus==='loading'?'🟡 Consultando estado online':'🟡 Estado online indisponível';
+  const accountButton='<button class="button secondary" onclick="go(\'account\')">👤 Minha conta e lojinhas</button>';
+  const selected=ready?`<section class="card status"><div><b>${escapeHTML(store.store_name)}</b><div class="muted">${state}</div></div></section>`:
+  '<section class="card"><p class="muted">Complete seu cadastro e selecione ou crie uma lojinha para começar.</p></section>';
+  const actions=ready?`<section class="grid"><button class="tile" onclick="go('products')"><span class="emoji">📦</span>Produtos</button><button class="tile" onclick="go('orders')"><span class="count" id="orders-count" ${adminOrdersCount()?'':'hidden'}>${adminOrdersCount()}</span><span class="emoji">📋</span>Pedidos</button><button class="tile" onclick="go('sales')"><span class="emoji">📊</span>Minhas vendas</button><button class="tile" onclick="go('preview')"><span class="emoji">🏪</span>Ver vitrine</button></section>`:'';
+  return '<div class="home-screen"><section class="card hero"><h1>Painel do responsável</h1><p>Cuide da sua lojinha.</p></section>'+selected+accountButton+actions+'</div>';
+}
+
 function go(p){
    if (onlineOrderBusy || remoteBusy || adminOrderAction) return;
    if (p === 'online-checkout' && !onlineCanCheckout()) return;
   if (p === "online-checkout") { onlineOrderNotice = ""; onlineOrderReceipt = null; }
-  if (inviteTokenFromURL && (!familyGuestEntered || !['preview','cart','online-checkout','family-orders'].includes(p))) return;
+  if(!canNavigateEvobrinque(p))return;
   if(p==='family-orders'&&!familyOrdersContext())return;
   if(page==='family-orders'||p==='family-orders')clearFamilyHistory();
-  if(adminAccessToken && ['form','edit','checkout','order-success','order-detail','shop'].includes(p)) return;
   if(page==='sales'||p==='sales')resetAdminSales();
   page=p;
   render();
   window.scrollTo(0,0);
   if(p==='preview'||p==='products'||(inviteTokenFromURL && ['cart','online-checkout'].includes(p)))loadRemoteProducts();
-  if(p==='preview'||p==='products')loadOnlineStoreStatus();
+  if(p==='preview'||p==='products'||(!inviteTokenFromURL&&adminDashboardReady()&&['account','home'].includes(p)))loadOnlineStoreStatus();
   if(p==='preview' && adminAccessToken && ACTIVE_STORE_ID) refreshOwnedStoreTheme();
    if(p==='orders' && adminAccessToken) loadAdminOrders();
    if(p==='sales' && adminAccessToken) void loadAdminSales();
@@ -3038,27 +3088,11 @@ function render(){
   if (inviteTokenFromURL && !['preview', 'cart', 'online-checkout','family-orders'].includes(page)) {
     page = 'preview';
   }
-  syncCart();
+  if(!inviteTokenFromURL&&!canNavigateEvobrinque(page))page=adminAccessToken?'account':'home';
   let html = '';
-if(page==='home')html=`<div class="home-screen"><section class="card hero"><div class="art">🏪 🧸 🚗 ⚽</div><h1>${adminAccessToken?'Olá, responsável!':'Olá!'}</h1><p>Vamos cuidar da sua lojinha?</p></section><section class="card status"><div><b>${escapeHTML(adminAccessToken?(ownedStores.find(s=>s.store_id===ACTIVE_STORE_ID)?.store_name||'Nenhuma lojinha selecionada'):'EVOBRINQUE')}</b><div class="muted">${onlineStoreStatus === 'ready'
-  ? (onlineStoreOpen ? '🟢 Loja online aberta' : '🔴 Loja online fechada')
-  : '🟡 Entre em Produtos para verificar o estado online'}</div></div></section><section class="grid"><button class="tile" onclick="go('products')"><span class="emoji">📦</span>Produtos</button><button class="tile" onclick="go('orders')"><span class="count" id="orders-count" ${adminOrdersCount()?'':'hidden'}>${adminOrdersCount()}</span><span class="emoji">📋</span>Pedidos</button><button class="tile" onclick="go('sales')"><span class="emoji">📊</span>Minhas vendas</button><button class="tile" id="home-store-settings" ${adminAccessToken&&!canEditOwnedStoreSettings()?'disabled':''} onclick="adminAccessToken?openOwnedStoreSettings():go('shop')"><span class="emoji">🏪</span>Minha lojinha</button></section><button class="button secondary" onclick="go('preview')">👀 Ver minha loja</button></div>`;
-if(page==='products')html=header('Meus produtos')+adminPanelHTML()+remoteAdminHTML()+(adminAccessToken?'':`<div class="card"><h2>📱 Produtos deste aparelho</h2><input placeholder="🔎 Buscar produto" aria-label="Buscar produto" oninput="filterProducts(this.value)"><p id="feedback" class="note" hidden></p><div id="product-list">${productRows(products)}</div><button class="button" onclick="showAdd()">＋ Adicionar produto</button><p class="tiny">Produtos cadastrados: ${products.length}/100. Salvos apenas neste navegador.</p></div>`);
-if(page==='form'||page==='edit'){
- const p=page==='edit'?products.find(x=>x.id===editId):null;
- if(page==='edit'&&!p){go('products');return}
- const isEdit=!!p;
- html=header(isEdit?'Editar produto':'Adicionar produto')+`<section class="card">
- <div class="note">📷 Foto opcional. Você pode tirar uma foto ou escolher da galeria.</div>
- <div class="field"><label>Foto do produto</label><img id="photo-preview" class="photo-preview" alt="Prévia da foto" hidden><div class="photo-buttons"><button class="button secondary" onclick="openPhoto('camera')">📷 Tirar foto</button><button class="button secondary" onclick="openPhoto('gallery')">🖼️ Galeria</button></div><input id="camera-input" type="file" accept="image/*" capture="environment" style="display:none" onchange="loadPhoto(this)"><input id="gallery-input" type="file" accept="image/*" style="display:none" onchange="loadPhoto(this)"><p id="photo-status" class="photo-status">Sem foto — você pode cadastrar normalmente.</p><button id="remove-photo" class="button photo-remove" onclick="removePhoto()" hidden>Remover foto</button></div>
- <div class="field"><label for="product-name">Nome do produto</label><input id="product-name" maxlength="80" placeholder="Ex.: Arroz, bola, carrinho..." value="${isEdit?escapeHTML(p.name):''}"></div>
- <div class="field"><label for="product-price">Preço de brincadeira (R$)</label><input id="product-price" type="number" inputmode="decimal" min="0" max="999999" step="0.01" placeholder="Ex.: 12,50" value="${isEdit?p.price:''}"></div>
- <div class="field"><label for="stock">Quantidade em estoque</label><div class="stepper"><button onclick="changeQty(-1)" aria-label="Diminuir quantidade">−</button><input id="stock" type="number" inputmode="numeric" min="0" max="999999" step="1" value="${isEdit?p.stock:0}"><button onclick="changeQty(1)" aria-label="Aumentar quantidade">+</button></div></div>
- <button class="button" onclick="submitProduct()">💾 ${isEdit?'Salvar alterações':'Salvar produto'}</button>
- ${isEdit?`<hr style="border:0;border-top:1px solid #e6edf7;margin:20px 0"><h2>📦 Repor estoque</h2><p class="muted">Digite quantas unidades chegaram. Elas serão somadas ao estoque atual (${p.stock}).</p><div class="field"><input id="received" type="number" inputmode="numeric" min="1" step="1" placeholder="Unidades recebidas"></div><button class="button secondary" onclick="addStock()">＋ Repor estoque</button><div class="product-actions"><button class="button secondary" onclick="correctStock()">✏️ Corrigir quantidade</button><button class="button danger" onclick="archiveProduct()">📁 Arquivar produto</button></div>`:''}
- <p id="feedback" class="note" hidden></p>
- </section>`;
-}
+if(page==='home')html=adminAccessToken?adminHomeHTML():entryHomeHTML();
+if(page==='account'&&!inviteTokenFromURL)html=header('Acesso do responsável')+adminPanelHTML();
+if(page==='products'&&adminDashboardReady())html=header('Meus produtos')+remoteAdminHTML();
 if(page==='online-checkout'){
   const selected=remoteProducts.filter(p=>Number(onlineCart[String(p.id)]||0)>0);
   const total=selected.reduce((sum,p)=>sum+Number(p.price)*Number(onlineCart[String(p.id)]||0),0);
@@ -3079,15 +3113,10 @@ if(page==='online-checkout'){
     '</section>';
 }
 
-if(page==='checkout')html=header('Confirmar pedido')+`<section class="card"><h2>🛒 Quase lá!</h2><p class="muted">Informe seu apelido para identificar o pedido de brincadeira.</p><div class="field"><label for="buyer-name">Seu apelido</label><input id="buyer-name" maxlength="35" placeholder="Ex.: Papai, Vovó, Tia Ana"></div><p id="checkout-error" class="inline-warn" aria-live="polite"></p><div class="cart-total"><span>Total</span><span>${money(cartTotal())}</span></div><button class="button" onclick="confirmOrder()">Confirmar pedido de brincadeira</button><button class="button secondary" onclick="go('cart')">← Voltar ao carrinho</button><p class="tiny">Nenhum pagamento real.</p></section>`;
-if(page==='order-success')html=header('Pedido confirmado')+`<section class="card hero"><div class="art">🎉🛒</div><h2>Pedido enviado!</h2><p>A Mimizinha já pode preparar os produtos.</p><button class="button" onclick="viewOrder(activeOrderId)">Ver meu pedido</button><button class="button secondary" onclick="go('home')">Voltar ao início</button></section>`;
 if(page==='family-orders'&&inviteTokenFromURL)html=familyOrdersHTML();
-if(page==='orders')html=header('Meus pedidos')+adminOrdersHTML()+(adminAccessToken?'':`<h2>📱 Pedidos deste aparelho</h2>`+localOrdersHTML());
-if(page==='order-detail')html=orderDetail();
-if(page==='sales'&&adminAccessToken)html=header('Minhas vendas')+adminSalesHTML();
-if(page==='sales'&&!adminAccessToken){const delivered=orders.filter(o=>o.status==='Entregues'),units=delivered.reduce((a,o)=>a+o.items.reduce((b,l)=>b+l.qty,0),0),total=delivered.reduce((a,o)=>a+o.total,0);html=header('Minhas vendas')+`<div class="card"><h2>📱 Vendas deste aparelho</h2><div class="statrow"><div class="stat"><strong>${delivered.length}</strong><small>Pedidos entregues</small></div><div class="stat"><strong>${units}</strong><small>Produtos vendidos</small></div><div class="stat"><strong>${money(total)}</strong><small>Dinheiro de brincadeira</small></div></div><h2 style="margin-top:24px">Histórico</h2>${delivered.map(o=>`<div class="order-entry"><b>🎉 ${escapeHTML(o.buyer)}</b><small>${o.items.reduce((a,l)=>a+l.qty,0)} unidades · ${money(o.total)}</small><button class="button secondary" onclick="viewOrder('${o.id}')">Ver pedido</button></div>`).join('')||'<p class="muted">As vendas aparecem aqui quando os pedidos forem entregues.</p>'}<p class="tiny">Valores fictícios.</p></div>`}
-if(page==='shop')html=header('Minha lojinha')+`<div class="card"><label for="shopname">Nome da loja</label><input id="shopname" maxlength="40" value="${shopName.replaceAll('"','&quot;')}" oninput="shopName=this.value"><h2 style="margin-top:20px">Cor principal</h2><div class="swatches">${['#1684ed','#ed579d','#18b76b','#ffbd2e','#9459e9','#f16c37'].map(c=>`<button class="swatch ${c===color?'selected':''}" style="background:${c}" aria-label="Escolher cor" onclick="color='${c}';render()"></button>`).join('')}</div><h2 style="margin-top:20px">Símbolo</h2><div class="swatches">${['🧸','🚀','⚽','⭐','🎮','🌈'].map(s=>`<button class="swatch ${s===symbol?'selected':''}" style="width:49px;height:49px;font-size:23px" onclick="symbol='${s}';render()">${s}</button>`).join('')}</div><button class="button" onclick="go('home')">Salvar alterações</button></div>`;
-if(page==='preview'){syncCart();html=header('Minha vitrine')+`<section class="card hero"><div class="art" id="store-preview-icon">${escapeHTML(storeThemeForView().theme_icon)} 🏪</div><h2 id="store-preview-name">${escapeHTML(storeThemeForView().store_name)}</h2><p>
+if(page==='orders'&&adminDashboardReady())html=header('Meus pedidos')+adminOrdersHTML();
+if(page==='sales'&&adminDashboardReady())html=header('Minhas vendas')+adminSalesHTML();
+if(page==='preview'){html=header('Minha vitrine')+`<section class="card hero"><div class="art" id="store-preview-icon">${escapeHTML(storeThemeForView().theme_icon)} 🏪</div><h2 id="store-preview-name">${escapeHTML(storeThemeForView().store_name)}</h2><p>
 ${inviteTokenFromURL
   ? (onlineStoreStatus === 'ready'
       ? (onlineStoreOpen ? '🟢 Lojinha online aberta' : '🔴 Lojinha online fechada')
@@ -3097,12 +3126,11 @@ ${inviteTokenFromURL
     ? (onlineStoreOpen ? '🟢 Lojinha online aberta' : '🔴 Lojinha online fechada')
     : '🟡 Estado da lojinha online indisponível')}
 
-</p>${inviteTokenFromURL && familyGuestEntered ? '<p>Olá, '+escapeHTML(familyGuestName)+'!</p><button class="button secondary" style="width:auto;margin:8px auto 0;padding:8px 14px;font-size:14px" onclick="confirmFamilySwitch()">Trocar usuário</button><button class="button secondary" onclick="go(\'family-orders\')">📋 Meus pedidos</button>' : ''}</section><div class="cart-top" style="margin:14px 0"><h2>Produtos da lojinha</h2><button class="button secondary" onclick="go('cart')">🛒 Carrinho (${onlineCartUnits()})</button></div><p id="feedback" class="note" hidden></p><div id="remote-products" class="shop-grid">${remotePanelHTML()}</div>${true ? '' : '<p class="remote-caption" style="margin-top:18px">📱 Produtos deste aparelho · Compras de teste locais</p>'}${inviteTokenFromURL ? '' : `<div class="shop-grid">${''}</div>`}${!inviteTokenFromURL && !adminAccessToken && cartUnits()?`<button class="button cart-floating" onclick="go('cart')">🛒 Ver carrinho · ${cartUnits()} ${cartUnits()===1?'item':'itens'} · ${money(cartTotal())}</button>`:''}<p class="tiny">Produtos sincronizados na lojinha. ${ONLINE_ORDER_ENABLED?'Pedidos online habilitados.':'Envio de pedidos online temporariamente indisponível.'}</p>`}
-if(page==='cart')html=adminAccessToken&&!inviteTokenFromURL?header('Meu carrinho')+'<div class="card">Use um convite familiar para montar um pedido.</div>':inviteTokenFromURL?onlineCartView():(onlineCartUnits()>0?onlineCartView():cartView());
+</p>${inviteTokenFromURL && familyGuestEntered ? '<p>Olá, '+escapeHTML(familyGuestName)+'!</p><button class="button secondary" style="width:auto;margin:8px auto 0;padding:8px 14px;font-size:14px" onclick="confirmFamilySwitch()">Trocar usuário</button><button class="button secondary" onclick="go(\'family-orders\')">📋 Meus pedidos</button>' : ''}</section><div class="cart-top" style="margin:14px 0"><h2>Produtos da lojinha</h2>${inviteTokenFromURL?`<button class="button secondary" onclick="go('cart')">🛒 Carrinho (${onlineCartUnits()})</button>`:''}</div><p id="feedback" class="note" hidden></p><div id="remote-products" class="shop-grid">${remotePanelHTML()}</div><p class="tiny">Produtos sincronizados na lojinha. ${ONLINE_ORDER_ENABLED?'Pedidos online habilitados.':'Envio de pedidos online temporariamente indisponível.'}</p>`}
+if(page==='cart'&&inviteTokenFromURL)html=onlineCartView();
 root.innerHTML=html;
 applyStoreTheme();
-paintRemotePhotoSlots();
-if(page==='form'||page==='edit')updatePhotoUI()}
+paintRemotePhotoSlots();}
 function productRows(list){return list.length?list.map(p=>`<div class="item"><div class="pic">${photoTag(p)}</div><div class="grow"><b>${escapeHTML(p.name)}</b><small>${money(p.price)} · Estoque: ${p.stock}</small></div><button class="product-action" onclick="showEdit('${p.id}')">Editar ›</button></div>`).join(''):'<p class="muted">Nenhum produto por aqui. Que tal cadastrar o primeiro?</p>'}
 function filterProducts(q){document.getElementById('product-list').innerHTML=productRows(products.filter(p=>p.name.toLowerCase().includes(q.toLowerCase())))}
  
