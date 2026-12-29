@@ -97,6 +97,11 @@ form.details label{margin-top:12px}.stockbox{background:#f2f7ff;padding:14px;bor
 .catalog-check{display:flex;align-items:center;gap:9px;margin:18px 0 6px}
 .catalog-check input{width:24px;height:24px;flex-shrink:0;accent-color:var(--blue)}
 @media(max-width:360px){.product .row{gap:7px}.product .child-photo-thumb{width:46px;height:46px;flex-basis:46px}.catalog-row-actions button.small{padding:8px 6px}}
+/* 695.18.5 — busca de produtos no acesso infantil */
+.child-product-search{margin:16px 0 12px;padding:12px;background:#f0f5ff;border-radius:14px}
+.child-product-search label{margin:0 0 6px;font-size:14px}
+.child-product-search input{font-size:16px;letter-spacing:normal;text-align:left;padding:12px;background:#fff}
+.child-product-search button.small{margin-top:8px;width:100%}
 </style>
 <script src="product-photos.js?v=695.11.10"></script>
 </head>
@@ -150,6 +155,11 @@ form.details label{margin-top:12px}.stockbox{background:#f2f7ff;padding:14px;bor
 </div>
 <p id="products-loading" class="note" hidden>Carregando produtos...</p>
 <div id="products-data" hidden>
+<div class="child-product-search">
+<label for="child-product-search">Buscar nos produtos</label>
+<input id="child-product-search" type="search" maxlength="80" autocomplete="off" placeholder="Ex.: bola ou carrinho" data-work>
+<button id="child-clear-product-search" type="button" class="small secondary" data-work hidden>Limpar busca</button>
+</div>
 <h3 class="section-title" id="active-heading">Produtos ativos</h3>
 <p id="catalog-summary" class="catalog-summary"></p>
 <div id="active-products"></div>
@@ -281,6 +291,38 @@ const CATALOG_CATEGORIES=Object.freeze({
   casa_utilidades:'Casa e utilidades',outros:'Outros'
 });
 let childCatalogDialog=null;
+// 695.18.5 — busca local, limitada à sessão e à lojinha atuais.
+let childProductSearch='',childProductSearchScope=null,childArchivedExpanded=false;
+function normalizeChildProductText(value){
+  return String(value??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'')
+    .toLocaleLowerCase('pt-BR').trim().replace(/\s+/g,' ');
+}
+function childProductMatchesName(p,query){
+  const words=normalizeChildProductText(query).split(' ').filter(Boolean);
+  const name=normalizeChildProductText(p.name);
+  return words.every(word=>name.includes(word));
+}
+function childProductSearchActive(){
+  return Boolean(normalizeChildProductText(childProductSearch));
+}
+function resetChildProductSearch(){
+  childProductSearch='';childProductSearchScope=null;childArchivedExpanded=false;
+  el('child-product-search').value='';
+  el('child-clear-product-search').hidden=true;
+  el('archived-details').open=false;
+}
+function syncChildProductSearchScope(){
+  const scope=sessionToken&&shop?epoch+':'+shop.child_id+':'+shop.store_id:null;
+  if(scope!==childProductSearchScope){
+    resetChildProductSearch();childProductSearchScope=scope;
+  }
+}
+function setChildProductSearch(value){
+  if(view!=='products'||!productsReady||!sessionToken||!shop||
+     actionBusy||photoMutationBusy||pending||typeof value!=='string')return;
+  syncChildProductSearchScope();childProductSearch=value.slice(0,80);
+  renderProducts();
+}
 function validCatalogMetadata(p){
   return Boolean(p)&&
     (p.catalog_category===null||(typeof p.catalog_category==='string'&&Object.hasOwn(CATALOG_CATEGORIES,p.catalog_category)))&&
@@ -605,6 +647,8 @@ function updateControls(){
   }
   const unavailable=view==='products'&&!productsReady;
   el('new-product').disabled=blocked||checking||unavailable;
+  el('child-product-search').disabled=blocked||!productsReady||view!=='products';
+  el('child-clear-product-search').disabled=blocked||checking||!productsReady||view!=='products';
   el('orders-prev').disabled=blocked||checking||!ordersReady||!orderTrail.length;
   el('orders-next').disabled=blocked||checking||!ordersReady||!orderMore;
   el('sales-prev').disabled=blocked||checking||!salesReady||!salesTrail.length;
@@ -631,6 +675,7 @@ function clearShop(){
 function clearSession(){
   epoch++;sessionToken=null;sessionExpiry=0;checking=false;actionBusy=false;
   pending=null;editor=null;view='home';orderTab='pending';orderCursor=null;orderTrail=[];
+  resetChildProductSearch();
   showAction();clearShop();
   el('product-form').reset();el('replenish-form').reset();el('correct-form').reset();
 }
@@ -722,16 +767,25 @@ function productRow(p){
   row.append(childPhotoSlot(p.id),info,actions);div.append(row);return div;
 }
 function renderProducts(){
+  syncChildProductSearchScope();
+  const input=el('child-product-search');
+  if(input.value!==childProductSearch)input.value=childProductSearch;
+  el('child-clear-product-search').hidden=childProductSearch.length===0;
   const a=el('active-products'),b=el('archived-products');
   a.replaceChildren();b.replaceChildren();
   const active=products.filter(p=>p.is_active),archived=products.filter(p=>!p.is_active);
-  el('active-heading').textContent='Produtos ativos ('+active.length+')';
+  const searching=childProductSearchActive();
+  const visibleActive=searching?active.filter(p=>childProductMatchesName(p,childProductSearch)):active;
+  const visibleArchived=searching?archived.filter(p=>childProductMatchesName(p,childProductSearch)):archived;
+  const count=(matches,total)=>searching?matches.length+' de '+total.length:String(total.length);
+  el('active-heading').textContent='Produtos ativos ('+count(visibleActive,active)+')';
   el('catalog-summary').textContent='⭐ '+childCatalogHighlights()+' de 5 destaques utilizados';
-  el('archive-summary').textContent='📁 Produtos arquivados ('+archived.length+')';
-  for(const p of active)a.append(productRow(p));
-  for(const p of archived)b.append(productRow(p));
-  if(!active.length)appendEmpty(a,'Nenhum produto ativo. Cadastre seu primeiro produto!');
-  if(!archived.length)appendEmpty(b,'Nenhum produto arquivado.');
+  el('archive-summary').textContent='📁 Produtos arquivados ('+count(visibleArchived,archived)+')';
+  for(const p of visibleActive)a.append(productRow(p));
+  for(const p of visibleArchived)b.append(productRow(p));
+  if(!visibleActive.length)appendEmpty(a,searching?'Nenhum produto ativo encontrado.':'Nenhum produto ativo. Cadastre seu primeiro produto!');
+  if(!visibleArchived.length)appendEmpty(b,searching?'Nenhum produto arquivado encontrado.':'Nenhum produto arquivado.');
+  el('archived-details').open=searching?visibleArchived.length>0:childArchivedExpanded;
   el('products-loading').hidden=true;el('products-data').hidden=!productsReady;
   paintChildPhotos();updateControls();
 }
@@ -1132,6 +1186,15 @@ el('products-open').addEventListener('click',()=>{if(canAct())showView('products
 el('products-back').addEventListener('click',()=>{if(canAct())showView('home');});
 el('refresh-products').addEventListener('click',()=>{if(canAct())showView('products');});
 el('new-product').addEventListener('click',()=>{if(canAct()&&productsReady)openEditor();});
+el('child-product-search').addEventListener('input',event=>setChildProductSearch(event.target.value));
+el('child-clear-product-search').addEventListener('click',()=>{
+  if(el('child-clear-product-search').disabled)return;
+  setChildProductSearch('');el('child-product-search').focus({preventScroll:true});
+});
+el('archived-details').addEventListener('toggle',()=>{
+  if(view==='products'&&productsReady&&!childProductSearchActive())
+    childArchivedExpanded=el('archived-details').open;
+});
 el('editor-back').addEventListener('click',()=>{if(canAct()){editor=null;showView('products');}});
 el('manage-product-photo').addEventListener('click',openChildProductPhoto);
 el('store-toggle').addEventListener('click',()=>{
