@@ -172,6 +172,13 @@
 .child-device-history{margin:18px 0}
 .child-device-history summary{font-weight:800;cursor:pointer}
 .child-device-card button:disabled,#child-authorize:disabled{cursor:not-allowed;opacity:.55}
+/* 695.17.1 — busca da vitrine */
+.catalog-filter input[type="search"]{width:100%;border-radius:12px;padding:10px 12px;background:#fff;font:inherit;color:var(--navy);min-height:44px}
+.catalog-filter .catalog-category-label{margin-top:12px}
+.catalog-results{grid-column:1/-1;min-width:0}
+.catalog-empty{margin:0;padding:16px}
+.catalog-empty h2{font-size:16px}
+#catalog-result-count[hidden]{display:none!important}
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2"></script>
 <script src="responsible-registration.js"></script>
@@ -259,6 +266,16 @@ const CATALOG_CATEGORIES=Object.freeze({
   casa_utilidades:'Casa e utilidades', outros:'Outros'
 });
 let catalogFilter='all', catalogFilterScope=null, remoteCatalogDialog=null;
+let catalogSearch='';
+function normalizeCatalogText(value){
+  return String(value??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'')
+    .toLocaleLowerCase('pt-BR').trim().replace(/\s+/g,' ');
+}
+function catalogMatchesName(p,query){
+  const words=normalizeCatalogText(query).split(' ').filter(Boolean);
+  const name=normalizeCatalogText(p.name);
+  return words.every(word=>name.includes(word));
+}
 function validCatalogMetadata(p){
   return Boolean(p)&&
     (p.catalog_category===null||(typeof p.catalog_category==='string'&&Object.hasOwn(CATALOG_CATEGORIES,p.catalog_category)))&&
@@ -280,29 +297,83 @@ function catalogCategoryFilterChoices(){
   return Object.entries(CATALOG_CATEGORIES).filter(([key])=>used.has(key))
     .concat(used.has(null)?[['uncategorized','Sem categoria']]:[]);
 }
-function catalogSyncFilter(){
-  const scope=inviteTokenFromURL?'invite:'+familyInviteGeneration+':'+(invitedStore?.store_id??''):
+// 695.17.1 — busca por nome combinada com a categoria na vitrine.
+function catalogScopeKey(){
+  return inviteTokenFromURL?'invite:'+familyInviteGeneration+':'+(invitedStore?.store_id??''):
     'owner:'+adminSessionGeneration+':'+(ACTIVE_STORE_ID??'');
-  if(catalogFilterScope!==scope){catalogFilterScope=scope;catalogFilter='all';}
-  if(catalogFilter!=='all'&&!catalogCategoryFilterChoices().some(([key])=>key===catalogFilter))catalogFilter='all';
+}
+function catalogSyncFilter(){
+  const scope=catalogScopeKey();
+  if(catalogFilterScope!==scope){catalogFilterScope=scope;catalogFilter='all';catalogSearch='';}
+  const choices=catalogCategoryFilterChoices();
+  if(catalogFilter!=='all'&&(!choices.some(([key])=>key!=='uncategorized')||
+      !choices.some(([key])=>key===catalogFilter)))catalogFilter='all';
 }
 function setCatalogFilter(value){
   if(page!=='preview'||remoteStatus!=='ready')return;
   catalogSyncFilter();
   if(value!=='all'&&!catalogCategoryFilterChoices().some(([key])=>key===value))return;
   catalogFilter=value;
-  updateRemotePanel();
-  document.getElementById('catalog-filter')?.focus({preventScroll:true});
+  updateCatalogResults();
+}
+function setCatalogSearch(value){
+  if(page!=='preview'||remoteStatus!=='ready'||typeof value!=='string')return;
+  catalogSyncFilter();
+  catalogSearch=value.slice(0,80);
+  updateCatalogResults();
+}
+function clearCatalogSearchAndFilter(){
+  if(page!=='preview'||remoteStatus!=='ready')return;
+  catalogSyncFilter();catalogSearch='';catalogFilter='all';
+  const input=document.getElementById('catalog-search');
+  const category=document.getElementById('catalog-filter');
+  if(input)input.value='';
+  if(category)category.value='all';
+  updateCatalogResults();
+  input?.focus({preventScroll:true});
 }
 function catalogFilterHTML(){
   const choices=catalogCategoryFilterChoices();
   if(!choices.some(([key])=>key!=='uncategorized'))return '';
-  return `<div class="catalog-filter"><label for="catalog-filter">Categoria</label><select id="catalog-filter" onchange="setCatalogFilter(this.value)"><option value="all" ${catalogFilter==='all'?'selected':''}>Todas as categorias</option>${choices.map(([key,label])=>`<option value="${key}" ${catalogFilter===key?'selected':''}>${escapeHTML(label)}</option>`).join('')}</select></div>`;
+  return `<label class="catalog-category-label" for="catalog-filter">Categoria</label><select id="catalog-filter" onchange="setCatalogFilter(this.value)"><option value="all" ${catalogFilter==='all'?'selected':''}>Todas as categorias</option>${choices.map(([key,label])=>`<option value="${key}" ${catalogFilter===key?'selected':''}>${escapeHTML(label)}</option>`).join('')}</select>`;
+}
+function catalogSearchHTML(){
+  return `<div class="catalog-filter"><label for="catalog-search">Buscar produto</label><input id="catalog-search" type="search" placeholder="Ex.: bola ou carrinho" maxlength="80" autocomplete="off" value="${escapeHTML(catalogSearch)}" oninput="setCatalogSearch(this.value)">${catalogFilterHTML()}</div>`;
 }
 function visibleCatalogProducts(){
   catalogSyncFilter();
-  return remoteProducts.filter(p=>catalogFilter==='all'||
-    (catalogFilter==='uncategorized'?p.catalog_category===null:p.catalog_category===catalogFilter)).sort(catalogSort);
+  return remoteProducts.filter(p=>(catalogFilter==='all'||
+    (catalogFilter==='uncategorized'?p.catalog_category===null:p.catalog_category===catalogFilter))&&
+    catalogMatchesName(p,catalogSearch)).sort(catalogSort);
+}
+function catalogResultCount(visible){
+  return (normalizeCatalogText(catalogSearch)||catalogFilter!=='all')?
+    visible.length+' de '+remoteProducts.length+' produtos':'';
+}
+function updateCatalogResults(){
+  const results=document.getElementById('remote-catalog-results');
+  const status=document.getElementById('catalog-result-count');
+  if(!results||!status)return;
+  const visible=visibleCatalogProducts();
+  results.innerHTML=remoteCatalogResultsHTML(visible);
+  status.textContent=catalogResultCount(visible);status.hidden=!status.textContent;
+  paintRemotePhotoSlots();
+}
+// Manter o cursor de quem esta digitando durante a sincronizacao periodica.
+function captureCatalogFocus(){
+  const active=document.activeElement;
+  if(page!=='preview'||catalogFilterScope!==catalogScopeKey()||
+     !['catalog-search','catalog-filter'].includes(active?.id))return null;
+  return {id:active.id,scope:catalogFilterScope,start:active.selectionStart,end:active.selectionEnd};
+}
+function restoreCatalogFocus(saved){
+  if(!saved||page!=='preview'||saved.scope!==catalogScopeKey())return;
+  const input=document.getElementById(saved.id);
+  if(!input)return;
+  input.focus({preventScroll:true});
+  if(saved.id==='catalog-search'&&Number.isInteger(saved.start)&&Number.isInteger(saved.end)){
+    try{input.setSelectionRange(Math.min(saved.start,input.value.length),Math.min(saved.end,input.value.length));}catch{}
+  }
 }
 function catalogProductMetadataHTML(p,{admin=false}={}){
   const category=p.catalog_category===null?(admin?'Sem categoria':''):catalogCategoryLabel(p.catalog_category);
@@ -685,10 +756,17 @@ function remotePanelHTML(){
  if(remoteStatus==='error')return '<div class="card remote-panel"><p class="muted">Não foi possível consultar os produtos online. Confira a conexão com a internet.</p><button class="button secondary" onclick="loadRemoteProducts()">Tentar novamente</button></div>';
  if(!remoteProducts.length)return '<div class="card remote-panel"><p class="muted">Ainda não há produtos ativos na lojinha.</p></div>';
  const visible=visibleCatalogProducts();
- const filter=catalogFilterHTML();
- if(!inviteTokenFromURL)return filter+'<p class="remote-caption">Visualização da vitrine · Pedidos somente pelo convite familiar.</p>'+visible.map(p=>
+ const count=catalogResultCount(visible);
+ const caption=!inviteTokenFromURL?'Visualização da vitrine · Pedidos somente pelo convite familiar.':
+   '🛒 Produtos online · '+onlineCartUnits()+(onlineCartUnits()===1?' item':' itens')+' no carrinho';
+ return catalogSearchHTML()+'<p class="remote-caption">'+caption+'</p>'+
+   `<p id="catalog-result-count" class="remote-caption" role="status" aria-live="polite" ${count?'':'hidden'}>${escapeHTML(count)}</p><div id="remote-catalog-results" class="shop-grid catalog-results">${remoteCatalogResultsHTML(visible)}</div>`;
+}
+function remoteCatalogResultsHTML(visible){
+  if(!visible.length)return '<div class="card remote-panel catalog-empty"><h2>Nenhum produto encontrado</h2><p class="muted">Tente outro nome ou categoria.</p><button class="button secondary" onclick="clearCatalogSearchAndFilter()">Limpar busca e filtros</button></div>';
+  if(!inviteTokenFromURL)return visible.map(p=>
    `<article class="shop-card remote-shop-card">${remotePhotoSlot(Number(p.id),"shop")}<b>${escapeHTML(p.name)}</b>${catalogProductMetadataHTML(p)}<strong>${money(p.price)}</strong><small class="muted">${p.stock>0?'Disponível: '+p.stock+' un.':'Esgotado'}</small></article>`).join('');
- return filter+'<p class="remote-caption">🛒 Produtos online · '+onlineCartUnits()+(onlineCartUnits()===1?' item':' itens')+' no carrinho</p>'+visible.map(p=>{
+ return visible.map(p=>{
    const id=Number(p.id), qty=Number(onlineCart[String(id)]||0);
    const limit=Math.min(100,Number(p.stock));
    const locked=onlineOrderBusy || Boolean(onlinePending);
@@ -698,7 +776,12 @@ function remotePanelHTML(){
    ${qty>0?`<div class="shop-qty"><button aria-label="Retirar uma unidade" ${locked?'disabled':''} onclick="removeOnlineCart(${id});render()">−</button><strong>${qty}</strong><button aria-label="Adicionar uma unidade" ${noAdd?'disabled':''} onclick="addOnlineCart(${id});render()">+</button></div><div class="shop-qty-caption">${qty===1?'1 unidade no carrinho':qty+' unidades no carrinho'}${qty===limit?' · Limite atingido':''}${closed?' · Lojinha fechada':''}</div>${qty>limit?`<div class="inline-warn" role="status">⚠️ Estoque insuficiente. ${limit===1?'Apenas 1 unidade disponível.':'Apenas '+limit+' unidades disponíveis.'}</div>`:''}`:`<button class="button" ${noAdd?'disabled':''} onclick="addOnlineCart(${id});render()">${locked?'Pedido pendente':p.stock<=0?'Esgotado':closed?'🔒 Lojinha fechada':'＋ Adicionar'}</button>`}</article>`;
  }).join('');
 }
-function updateRemotePanel(){const panel=document.getElementById('remote-products');if(panel)panel.innerHTML=remotePanelHTML();if(page==='products'&&document.getElementById('remote-admin-message'))render();paintRemotePhotoSlots();}
+function updateRemotePanel(){
+  const panel=document.getElementById('remote-products');
+  if(panel){const focused=captureCatalogFocus();panel.innerHTML=remotePanelHTML();restoreCatalogFocus(focused);}
+  if(page==='products'&&document.getElementById('remote-admin-message'))render();
+  paintRemotePhotoSlots();
+}
 // V1.6: autenticação administrativa; senha nunca é armazenada.
 let ADMIN_USER_ID=null, ownedStores=[], accountNotice='';
 let adminAccessToken=null,adminEmail='';
@@ -3374,6 +3457,7 @@ function performArchiveProduct(){
 
 
 function render(){
+ const focusedCatalogInput=captureCatalogFocus();
  syncRemoteCatalogDialog();
  if (inviteTokenFromURL && (!familyGuestEntered || inviteValidationStatus !== 'valid')) {
     const message = inviteValidationStatus === 'pending'
@@ -3440,7 +3524,8 @@ ${inviteTokenFromURL
 if(page==='cart'&&inviteTokenFromURL)html=onlineCartView();
 root.innerHTML=html;
 applyStoreTheme();
-paintRemotePhotoSlots();}
+paintRemotePhotoSlots();
+restoreCatalogFocus(focusedCatalogInput);}
 function productRows(list){return list.length?list.map(p=>`<div class="item"><div class="pic">${photoTag(p)}</div><div class="grow"><b>${escapeHTML(p.name)}</b><small>${money(p.price)} · Estoque: ${p.stock}</small></div><button class="product-action" onclick="showEdit('${p.id}')">Editar ›</button></div>`).join(''):'<p class="muted">Nenhum produto por aqui. Que tal cadastrar o primeiro?</p>'}
 function filterProducts(q){document.getElementById('product-list').innerHTML=productRows(products.filter(p=>p.name.toLowerCase().includes(q.toLowerCase())))}
  
