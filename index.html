@@ -172,6 +172,12 @@
 .child-device-history{margin:18px 0}
 .child-device-history summary{font-weight:800;cursor:pointer}
 .child-device-card button:disabled,#child-authorize:disabled{cursor:not-allowed;opacity:.55}
+/* 695.19.1 — escolha de como usar a autorização recém-criada */
+#child-link-area{margin:12px 0;padding:14px;background:#eef8f2;border:1px solid #c5e8d4;border-radius:16px}
+#child-link-area h3{margin:0 0 8px;font-size:17px}
+#child-link-area p{margin:8px 0}
+#child-link-area .field{margin:12px 0}
+#child-link-area button:disabled{cursor:not-allowed;opacity:.55}
 /* 695.17.1 — busca da vitrine */
 .catalog-filter input[type="search"]{width:100%;border-radius:12px;padding:10px 12px;background:#fff;font:inherit;color:var(--navy);min-height:44px}
 .catalog-filter .catalog-category-label{margin-top:12px}
@@ -1557,6 +1563,7 @@ async function openOwnedStoreSettings() {
 // 695.7.9 - Perfis infantis, somente na area do responsavel.
 let childProfilesDialog=null;
 const CHILD_DEVICE_LIMIT=5;
+const CHILD_AUTH_LINK_PREFIX='https://denisacoutinho-lang.github.io/evobrinque/infantil.html#device=';
 function childDeviceActive(d,now=Date.now()){
   return d.revoked_at===null&&Date.parse(d.expires_at)>now;
 }
@@ -1597,10 +1604,17 @@ function openOwnedChildProfiles(){
       </div>
       <button class="button secondary" type="button" id="child-authorize">🔗 Autorizar novo aparelho</button>
       <div id="child-link-area" hidden>
-        <p class="note">Copie o link antes de fechar; por segurança ele não pode ser recuperado. Compartilhe somente com o aparelho da criança e informe o PIN separadamente. Se compartilhar um aparelho com a criança, use perfis de navegador separados.</p>
-        <label for="child-link">Link de autorização</label>
-        <input id="child-link" type="password" readonly autocomplete="off">
+        <h3 id="child-link-title" tabindex="-1">✅ Autorização criada</h3>
+        <p class="muted">Escolha como acessar a lojinha. A criança ainda precisará digitar o PIN.</p>
+        <button class="button" type="button" id="child-open">↗ Abrir acesso infantil neste navegador</button>
+        <p class="tiny">Abre em outra aba. Para uso da criança, utilize um perfil de navegador separado da conta do responsável. Se já houver acesso infantil neste perfil, entrar com a nova autorização substituirá a autorização guardada nele.</p>
+        <div class="field">
+          <label for="child-link">Link de autorização para outro aparelho</label>
+          <input id="child-link" type="password" readonly autocomplete="off" spellcheck="false">
+        </div>
         <button class="button secondary" type="button" id="child-copy">📋 Copiar link infantil</button>
+        <p class="tiny">Compartilhe somente com o aparelho da criança e informe o PIN separadamente. Antes de fechar, confirme a entrada na lojinha ou guarde o link em local seguro: ele não poderá ser recuperado depois.</p>
+        <p id="child-link-message" class="tiny" role="status" aria-live="polite" hidden></p>
       </div>
       <p class="tiny">Cada autorização é válida por 90 dias. Não é necessário gerar outra a cada acesso.</p>
       <h3 id="child-active-title">Aparelhos autorizados</h3>
@@ -1629,7 +1643,7 @@ function openOwnedChildProfiles(){
     <button class="button secondary" type="button" id="child-close">Fechar</button>`;
   const e=id=>modal.querySelector('#'+id);
   let profiles=[], devices=[], selectedId='', busy=false, closed=false, loaded=false, devicesLoaded=false;
-  let editingDeviceId=null,generatedDeviceId=null,linkCopied=false;
+  let editingDeviceId=null,generatedDeviceId=null,generatedChildId=null,generatedExpiresAt=0,linkCopied=false;
   const activeDevices=()=>devices.filter(d=>childDeviceActive(d));
   const canAuthorize=()=>loaded&&devicesLoaded&&selected()?.is_active===true&&activeDevices().length<CHILD_DEVICE_LIMIT;
   const capacityMessage='Limite de 5 autorizações atingido. Use um aparelho já autorizado ou revogue somente uma autorização que não esteja mais em uso.';
@@ -1637,9 +1651,28 @@ function openOwnedChildProfiles(){
   const current=()=>!closed&&childProfilesDialog===modal&&modal.open&&context.current()&&responsibleRegistrationComplete===true&&adminAuthOperation==='child-profiles';
   const selected=()=>profiles.find(p=>p.child_id===selectedId);
   const status=(msg,error=false)=>{e('child-message').textContent=msg;e('child-message').className=error?'admin-error':'note';};
-  function clearLink(){generatedDeviceId=null;linkCopied=false;e('child-link').value='';e('child-link').type='password';e('child-link-area').hidden=true;}
+  // 695.19.1: o link é temporário, permanece mascarado e nunca é persistido pelo painel.
+  function generatedLink(){
+    const link=e('child-link').value;
+    if(!generatedDeviceId||!generatedChildId||generatedChildId!==selectedId||
+       selected()?.is_active!==true||generatedExpiresAt<=Date.now()||
+       !link.startsWith(CHILD_AUTH_LINK_PREFIX)||!/^[a-f0-9]{64}$/.test(link.slice(CHILD_AUTH_LINK_PREFIX.length))||
+       (devicesLoaded&&!devices.some(d=>d.device_id===generatedDeviceId&&childDeviceActive(d))))return null;
+    return link;
+  }
+  function linkNotice(message){
+    const node=e('child-link-message');node.textContent=message;node.hidden=!message;
+  }
+  function warnUnsavedChildLink(event){
+    if(!linkCopied&&generatedLink()){event.preventDefault();event.returnValue='';}
+  }
+  function clearLink(){
+    window.removeEventListener('beforeunload',warnUnsavedChildLink);
+    generatedDeviceId=null;generatedChildId=null;generatedExpiresAt=0;linkCopied=false;
+    e('child-link').value='';e('child-link').type='password';e('child-link-area').hidden=true;linkNotice('');
+  }
   function canDiscardLink(){
-    return !e('child-link').value||linkCopied||confirm('Você já guardou o link de autorização? Ao sair, ele não poderá ser recuperado.');
+    return !generatedLink()||linkCopied||confirm('Você já entrou na lojinha infantil ou guardou o link? Ao sair, o link não poderá ser recuperado. Deseja sair mesmo assim?');
   }
   function clearPins(){for(const id of ['child-pin','child-pin-confirm','child-new-pin','child-new-pin-confirm'])e(id).value='';}
   function finish(){
@@ -1666,7 +1699,9 @@ function openOwnedChildProfiles(){
       'Limite de autorizações atingido':'🔗 Autorizar novo aparelho';
     e('child-device-label').disabled=busy||!canAuthorize();
     e('child-select').disabled=busy||!loaded;
-    e('child-copy').disabled=busy||!e('child-link').value;
+    const linkAvailable=Boolean(generatedLink());
+    e('child-open').disabled=busy||!linkAvailable;
+    e('child-copy').disabled=busy||!linkAvailable;
     modal.querySelectorAll('[data-child-device-action]').forEach(x=>x.disabled=busy||!loaded||!devicesLoaded);
     e('child-reset-form').querySelectorAll('input,button').forEach(x=>x.disabled=busy||!loaded||!selected());
     e('child-toggle').disabled=busy||!loaded||!selected();
@@ -1789,7 +1824,7 @@ function openOwnedChildProfiles(){
     profiles=rows;
     const previousId=selectedId;
     selectedId=profiles.some(p=>p.child_id===prefer)?prefer:(profiles[0]?.child_id||'');
-    if(previousId!==selectedId){e('child-device-label').value='';e('child-history').open=false;}
+    if(previousId!==selectedId){clearLink();e('child-device-label').value='';e('child-history').open=false;}
     e('child-select').replaceChildren();
     for(const p of profiles){const option=document.createElement('option');option.value=p.child_id;option.textContent=p.display_name+(p.is_active?'':' (desativado)');e('child-select').appendChild(option);}
     e('child-select').value=selectedId;
@@ -1819,7 +1854,13 @@ function openOwnedChildProfiles(){
         else if(authorization)status('Não foi possível confirmar a autorização. Consulte a lista atualizada antes de criar outra. Se uma nova autorização aparecer sem link, confira sua identificação e horário.',true);
         else status('Não foi possível confirmar a operação. Consulte a lista atualizada antes de repetir.',true);
       }else status('Não foi possível consultar os perfis ou dispositivos. Atualize e tente novamente.',true);
-    }finally{busy=false;if(current()){if(!devicesLoaded)drawDevices();controls();}}
+    }finally{
+      busy=false;
+      if(current()){
+        if(!devicesLoaded)drawDevices();controls();
+        if(authorization&&generatedLink())e('child-link-title').focus();
+      }
+    }
   }
   function validPin(pin,confirmPin){
     return /^[0-9]{6}$/.test(pin)&&pin===confirmPin&&!['123456','654321','012345'].includes(pin)&&pin!==pin[0].repeat(6);
@@ -1856,18 +1897,47 @@ function openOwnedChildProfiles(){
     const p=selected();if(!p?.is_active||!devicesLoaded||activeDevices().length>=CHILD_DEVICE_LIMIT)return;
     clearLink();
     const rows=await rpc('authorize_owned_named_child_device',{p_child_id:p.child_id,p_device_label:value||null});
-    if(!Array.isArray(rows)||rows.length!==1||!uuid(rows[0].device_id)||!(/^[a-f0-9]{64}$/).test(rows[0].device_key)||!Number.isFinite(Date.parse(rows[0].expires_at)))throw new Error('unconfirmed');
-    generatedDeviceId=rows[0].device_id;linkCopied=false;
-    e('child-link').value='https://denisacoutinho-lang.github.io/evobrinque/infantil.html#device='+rows[0].device_key;
+    if(!Array.isArray(rows)||rows.length!==1||!uuid(rows[0].device_id)||!(/^[a-f0-9]{64}$/).test(rows[0].device_key)||
+       !Number.isFinite(Date.parse(rows[0].expires_at))||Date.parse(rows[0].expires_at)<=Date.now())throw new Error('unconfirmed');
+    generatedDeviceId=rows[0].device_id;generatedChildId=p.child_id;generatedExpiresAt=Date.parse(rows[0].expires_at);linkCopied=false;
+    e('child-link').value=CHILD_AUTH_LINK_PREFIX+rows[0].device_key;
     e('child-link-area').hidden=false;e('child-device-label').value='';
-    try{await loadDevices();status('Autorização criada. Copie o link e informe o PIN separadamente.');}
-    catch{status('Autorização criada. Copie o link antes de fechar. A lista de dispositivos não pôde ser atualizada.');}
+    window.addEventListener('beforeunload',warnUnsavedChildLink);
+    try{
+      await loadDevices();
+      status(generatedLink()?'Autorização criada. Abra o acesso infantil ou copie o link para outro aparelho.':'A autorização não está mais ativa. Confira a lista atualizada.',!generatedLink());
+    }catch{status('Autorização criada. Use ou copie o link antes de fechar. A lista de aparelhos não pôde ser atualizada.');}
     },{mutating:true,authorization:true});
   });
+  e('child-open').addEventListener('click',()=>{
+    if(busy||!current())return;
+    const link=generatedLink();if(!link){controls();return;}
+    e('child-link').type='password';
+    try{
+      // Abertura síncrona por clique: sem acesso à aba do responsável por window.opener.
+      // Com noopener, o navegador pode retornar null mesmo quando abre a nova aba.
+      window.open(link,'_blank','noopener,noreferrer');
+      linkNotice('Procure a nova aba e digite o PIN infantil. Se a aba não abrir, use Copiar link infantil. Mantenha esta janela até confirmar a entrada.');
+    }catch{linkNotice('Não foi possível abrir a aba. Use Copiar link infantil para abrir manualmente.');}
+    // Não presumir que a aba abriu ou que o PIN foi validado; manter a proteção do link.
+  });
   e('child-copy').addEventListener('click',async()=>{
-    if(busy||!current()||!e('child-link').value)return;
-    try{const id=generatedDeviceId;await navigator.clipboard.writeText(e('child-link').value);if(current()&&generatedDeviceId===id){linkCopied=true;e('child-link').type='password';status('Link infantil copiado.');}}
-    catch{if(current()){e('child-link').type='text';e('child-link').focus();e('child-link').select();status('Selecione e copie o link manualmente. Não compartilhe imagens com o link visível.');}}
+    if(busy||!current())return;
+    const link=generatedLink();if(!link){controls();return;}
+    const id=generatedDeviceId;
+    try{
+      await navigator.clipboard.writeText(link);
+      if(current()&&generatedDeviceId===id&&generatedLink()===link){
+        linkCopied=true;window.removeEventListener('beforeunload',warnUnsavedChildLink);
+        e('child-link').type='password';status('Link infantil copiado.');
+        linkNotice('Link copiado. Abra-o no aparelho da criança ou guarde-o em local seguro.');
+      }
+    }catch{
+      if(current()&&generatedDeviceId===id&&generatedLink()===link){
+        e('child-link').type='text';e('child-link').focus();e('child-link').select();
+        linkNotice('Selecione e copie o link manualmente. Não compartilhe imagens com o link visível.');
+      }
+    }
   });
   e('child-reset-form').addEventListener('submit',event=>{
     event.preventDefault();if(!current()||busy||!selected())return;
