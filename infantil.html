@@ -102,6 +102,11 @@ form.details label{margin-top:12px}.stockbox{background:#f2f7ff;padding:14px;bor
 .child-product-search label{margin:0 0 6px;font-size:14px}
 .child-product-search input{font-size:16px;letter-spacing:normal;text-align:left;padding:12px;background:#fff}
 .child-product-search button.small{margin-top:8px;width:100%}
+/* 695.20.1 — seleção de perfis autorizados neste navegador */
+#entry-profile-picker{margin:15px 0;padding:12px;background:#f0f5ff;border-radius:14px}
+#entry-profile-picker label{font-size:14px;margin:0 0 6px}
+#entry-profile-select{width:100%;border:2px solid #dce5f0;border-radius:12px;padding:12px;background:white;color:var(--navy);font:inherit;min-height:48px}
+#entry-profile-picker p{margin:7px 0 0;font-size:12px}
 </style>
 <script src="product-photos.js?v=695.11.10"></script>
 </head>
@@ -112,13 +117,18 @@ form.details label{margin-top:12px}.stockbox{background:#f2f7ff;padding:14px;bor
 <section class="card" id="entry" aria-labelledby="entry-title">
 <h1 id="entry-title">🔑 Minha lojinha</h1>
 <p id="entry-help"></p>
+<div id="entry-profile-picker" hidden>
+<label for="entry-profile-select">Perfil infantil</label>
+<select id="entry-profile-select" autocomplete="off"></select>
+<p id="entry-profile-hint" class="subtle"></p>
+</div>
 <form id="pin-form" hidden>
 <label for="pin">Digite seu PIN</label>
 <input id="pin" type="password" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" autocomplete="off" required aria-describedby="entry-help">
 <button type="submit" id="enter">Entrar na minha lojinha</button>
 </form>
 <p id="entry-notice" class="note" role="status" aria-live="polite" hidden></p>
-<button type="button" class="secondary" id="forget" hidden>Remover autorização deste aparelho</button>
+<button type="button" class="secondary" id="forget" hidden>Remover autorização selecionada</button>
 <button type="button" class="secondary" id="entry-home" hidden>← Voltar à tela inicial</button>
 </section>
 <section id="dashboard" hidden>
@@ -269,6 +279,7 @@ form.details label{margin-top:12px}.stockbox{background:#f2f7ff;padding:14px;bor
 const URL_BASE='https://qulltcckmrkawsyxbfux.supabase.co';
 const PUBLIC_KEY='sb_publishable_ms3LdQ7ogy3do2kuoFnn_g_408wYs3t';
 const DEVICE_STORAGE='evobrinque_child_device_v1';
+const DEVICE_PROFILE_PREFIX='evobrinque_child_device_v2:';
 const colors=['#1684ed','#ed579d','#18b76b','#ffbd2e','#9459e9','#f16c37'];
 const icons=['🧸','🚀','⚽','⭐','🎮','🌈'];
 const el=id=>document.getElementById(id);
@@ -277,10 +288,90 @@ const validId=n=>Number.isSafeInteger(n)&&n>0;
 const int=n=>Number.isSafeInteger(n)&&n>=0;
 const fmt=new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'});
 const money=n=>fmt.format(n);
-function storedDevice(){
+// 695.20.1 — uma autorização verificada por perfil neste navegador.
+// Cada perfil possui sua própria entrada local para não sobrescrever os demais
+// (inclusive quando abas diferentes fazem login). PIN e sessão nunca são persistidos.
+const isChildUuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
+function profileStorageKey(childId){return DEVICE_PROFILE_PREFIX+childId.toLowerCase();}
+function readDeviceRecord(storageKey){
+  try{
+    const r=JSON.parse(localStorage.getItem(storageKey));
+    if(!r||r.version!==2||!isToken(r.key)||!isChildUuid(r.childId)||
+       storageKey!==profileStorageKey(r.childId)||!validId(r.storeId)||
+       typeof r.displayName!=='string'||!r.displayName.trim()||r.displayName.length>160||
+       typeof r.storeName!=='string'||!r.storeName.trim()||r.storeName.length>160)return null;
+    return r;
+  }catch{return null;}
+}
+function storedDeviceRecords(){
+  const records=[];
+  try{
+    for(let i=0;i<localStorage.length;i++){
+      const k=localStorage.key(i);
+      if(typeof k!=='string'||!k.startsWith(DEVICE_PROFILE_PREFIX))continue;
+      const r=readDeviceRecord(k);if(r)records.push(r);
+    }
+  }catch{}
+  return records;
+}
+function legacyDevice(){
   try{const v=localStorage.getItem(DEVICE_STORAGE);return isToken(v)?v:null;}catch{return null;}
 }
-let deviceKey=receivedDeviceKey||storedDevice();
+let incomingDeviceKey=receivedDeviceKey;
+let deviceKey=incomingDeviceKey||null;
+let pendingDeviceRegistration=null;
+let deviceChoices=[];
+const temporaryDevices=new Map(); // somente memória da aba se a gravação falhar
+function listDeviceChoices(){
+  const choices=[],seen=new Set();
+  const add=(key,label,source)=>{
+    if(isToken(key)&&!seen.has(key)){seen.add(key);choices.push({key,label,source});}
+  };
+  const records=storedDeviceRecords().sort((a,b)=>
+    a.displayName.localeCompare(b.displayName,'pt-BR')||a.storeName.localeCompare(b.storeName,'pt-BR'));
+  for(const r of records)add(r.key,r.displayName+' · '+r.storeName,'stored');
+  for(const r of temporaryDevices.values())add(r.key,r.displayName+' · '+r.storeName+' (somente nesta aba)','temporary');
+  add(legacyDevice(),'Acesso anterior (identificar com PIN)','legacy');
+  add(incomingDeviceKey,'Nova autorização','incoming');
+  return choices;
+}
+function rememberVerifiedDevice(key,context){
+  if(!isToken(key)||!validContext(context)||!isChildUuid(context.child_id))return false;
+  const r={version:2,key,childId:context.child_id.toLowerCase(),storeId:context.store_id,
+    displayName:context.display_name.trim().slice(0,160),storeName:context.store_name.trim().slice(0,160)};
+  if(!r.displayName||!r.storeName)return false;
+  const storageKey=profileStorageKey(r.childId),serialized=JSON.stringify(r);
+  let saved=false;
+  try{
+    localStorage.setItem(storageKey,serialized);
+    saved=localStorage.getItem(storageKey)===serialized;
+  }catch{}
+  if(saved){
+    for(const [oldKey,record] of temporaryDevices)if(record.childId===r.childId)temporaryDevices.delete(oldKey);
+    // Migrar a chave anterior somente depois de confirmar a gravação da nova entrada.
+    try{if(localStorage.getItem(DEVICE_STORAGE)===key)localStorage.removeItem(DEVICE_STORAGE);}catch{}
+  }else temporaryDevices.set(key,r);
+  if(incomingDeviceKey===key)incomingDeviceKey=null;
+  return saved;
+}
+function removeLocalDevice(key){
+  if(!isToken(key))return false;
+  try{
+    const matching=[];
+    for(let i=0;i<localStorage.length;i++){
+      const k=localStorage.key(i);
+      if(typeof k==='string'&&k.startsWith(DEVICE_PROFILE_PREFIX)&&readDeviceRecord(k)?.key===key)matching.push(k);
+    }
+    // Revalidar a identidade de cada entrada antes de apagar: uma nova autorização
+    // do mesmo perfil pode ter sido registrada em outra aba.
+    for(const k of matching)if(readDeviceRecord(k)?.key===key)localStorage.removeItem(k);
+    if(localStorage.getItem(DEVICE_STORAGE)===key)localStorage.removeItem(DEVICE_STORAGE);
+    if(storedDeviceRecords().some(r=>r.key===key)||legacyDevice()===key)return false;
+  }catch{return false;}
+  temporaryDevices.delete(key);
+  if(incomingDeviceKey===key)incomingDeviceKey=null;
+  return true;
+}
 let sessionToken=null, sessionExpiry=0, epoch=0, busy=false, checking=false, actionBusy=false;
 let shop=null, products=[], productsReady=false, view='home', editor=null, pending=null;
 let actionText='', actionKind='';
@@ -675,18 +766,47 @@ function clearShop(){
 function clearSession(){
   epoch++;sessionToken=null;sessionExpiry=0;checking=false;actionBusy=false;
   pending=null;editor=null;view='home';orderTab='pending';orderCursor=null;orderTrail=[];
+  pendingDeviceRegistration=null;
   resetChildProductSearch();
   showAction();clearShop();
   el('product-form').reset();el('replenish-form').reset();el('correct-form').reset();
 }
+function updateEntryControls(){
+  const blocked=busy||Boolean(sessionToken)||checking;
+  el('entry-profile-select').disabled=blocked;
+  el('pin').disabled=blocked;el('enter').disabled=blocked||!deviceKey;
+  el('forget').disabled=blocked||!deviceKey;
+  el('entry-home').disabled=blocked;
+}
+function renderDevicePicker(){
+  const previousKey=deviceKey;
+  deviceChoices=listDeviceChoices();
+  if(!deviceChoices.some(c=>c.key===deviceKey))deviceKey=deviceChoices.length===1?deviceChoices[0].key:null;
+  const picker=el('entry-profile-select');picker.replaceChildren();
+  if(deviceChoices.length!==1){
+    const placeholder=document.createElement('option');placeholder.value='';placeholder.textContent='Escolha seu perfil';picker.append(placeholder);
+  }
+  for(let i=0;i<deviceChoices.length;i++){
+    const option=document.createElement('option');option.value=String(i);option.textContent=deviceChoices[i].label;picker.append(option);
+  }
+  const idx=deviceChoices.findIndex(c=>c.key===deviceKey);
+  picker.value=idx<0?'':String(idx);
+  el('entry-profile-picker').hidden=!deviceChoices.length;
+  el('entry-profile-hint').textContent=idx>=0&&deviceChoices[idx].source==='incoming'?
+    'O novo perfil será identificado depois do PIN correto. Os outros acessos serão mantidos.':
+    idx>=0&&deviceChoices[idx].source==='temporary'?'A autorização não pôde ser guardada. Ela funciona somente nesta aba.':
+    'Não encontrou seu perfil? Peça ao responsável o link de autorização.';
+  el('pin-form').hidden=!deviceKey;el('forget').hidden=!deviceKey;
+  el('entry-home').hidden=Boolean(deviceChoices.length||sessionToken);
+  el('entry-help').textContent=deviceKey?'Digite os seis números do seu PIN para entrar.':
+    deviceChoices.length?'Escolha seu perfil infantil para entrar.':'Peça ao seu responsável o link de autorização para abrir sua lojinha neste aparelho.';
+  if(previousKey!==deviceKey)el('pin').value='';
+  updateEntryControls();
+}
 function showEntry(text='',error=false){
   clearShop();
   el('entry').hidden=false;el('dashboard').hidden=true;el('checking').hidden=true;
-  el('pin-form').hidden=!deviceKey;el('forget').hidden=!deviceKey;
-  // 695.14.9 — retorno disponível somente fora de um aparelho autorizado.
-  el('entry-home').hidden=Boolean(deviceKey||sessionToken);
-  el('entry-help').textContent=deviceKey?'Digite os seis números do seu PIN para entrar.':'Peça ao seu responsável o link de autorização para abrir sua lojinha neste aparelho.';
-  el('pin').value='';notice(text,error);updateControls();
+  el('pin').value='';renderDevicePicker();notice(text,error);updateControls();
 }
 async function rpc(name,body){
   const r=await fetch(URL_BASE+'/rest/v1/rpc/'+name,{
@@ -729,6 +849,7 @@ function displayShop(x){
   el('shop-symbol').textContent=(icons.includes(x.theme_icon)?x.theme_icon:'🧸')+' 🏪';
   el('shop-name').textContent=x.store_name;
   el('welcome').textContent='Olá, '+x.display_name+'!';
+  el('logout').textContent=listDeviceChoices().length>1?'Sair / Trocar perfil':'Sair da lojinha';
   el('shop-state').textContent=x.is_open?'🟢 Lojinha aberta':'🔴 Lojinha fechada';
   el('store-toggle').textContent=x.is_open?'🔒 Fechar lojinha':'🔓 Abrir lojinha';
   document.documentElement.style.setProperty('--accent',colors.includes(x.theme_color)?x.theme_color:'#1684ed');
@@ -965,7 +1086,15 @@ async function refreshContext(){
         'O acesso não está mais disponível. Digite o PIN ou peça ajuda ao responsável.',true);return;
     }
     sessionExpiry=Math.min(sessionExpiry,Date.parse(rows[0].expires_at));
+    // Somente uma sessão autenticada e seu contexto confirmado podem identificar
+    // e guardar um perfil. Um link não utilizado ou PIN inválido não altera a lista.
+    let storageWarning=false;
+    if(pendingDeviceRegistration&&pendingDeviceRegistration===deviceKey){
+      storageWarning=!rememberVerifiedDevice(pendingDeviceRegistration,rows[0]);
+      pendingDeviceRegistration=null;
+    }
     displayShop(rows[0]);
+    if(storageWarning)showAction('Você entrou, mas o navegador não conseguiu guardar esta autorização. Mantenha esta aba aberta e guarde o link com o responsável.','error');
     if(view==='home'||view==='orders')await refreshOrders(token,current);
     if(view==='sales')await refreshSales(token,current);
     if(!current())return;
@@ -1129,12 +1258,12 @@ async function runPending(){
 el('pin-form').addEventListener('submit',async event=>{
   event.preventDefault();
   if(busy||sessionToken||!isToken(deviceKey))return;
-  const pin=el('pin').value;
+  const pin=el('pin').value,loginKey=deviceKey;
   if(!/^[0-9]{6}$/.test(pin)){notice('Digite seis números.',true);return;}
-  busy=true;el('pin').disabled=true;el('enter').disabled=true;el('forget').disabled=true;
+  busy=true;updateEntryControls();
   notice('Verificando seu PIN...');
   try{
-    const rows=await rpc('login_child_device',{p_device_key:deviceKey,p_pin:pin});
+    const rows=await rpc('login_child_device',{p_device_key:loginKey,p_pin:pin});
     el('pin').value='';
     if(!Array.isArray(rows)||rows.length!==1)throw new Error('unexpected');
     const r=rows[0];
@@ -1145,12 +1274,12 @@ el('pin-form').addEventListener('submit',async event=>{
       notice('Não foi possível entrar. Confira seu PIN ou peça ao responsável uma nova autorização.',true);return;
     }
     clearSession();sessionToken=r.session_token;sessionExpiry=Date.parse(r.expires_at);
-    // Somente a autorização do aparelho fica no navegador; o PIN e a sessão não.
-    try{localStorage.setItem(DEVICE_STORAGE,deviceKey);}catch{}
+    pendingDeviceRegistration=loginKey;
     showChecking();await refreshContext();
   }catch{notice('Não foi possível verificar o acesso. Confira a conexão e tente novamente.',true);}
   finally{
-    busy=false;el('pin').value='';el('pin').disabled=false;el('enter').disabled=false;el('forget').disabled=false;
+    busy=false;el('pin').value='';
+    if(!sessionToken&&!el('entry').hidden)renderDevicePicker();else updateEntryControls();
   }
 });
 el('orders-open').addEventListener('click',()=>{if(canAct()){orderTab='pending';showView('orders');}});
@@ -1247,22 +1376,35 @@ async function logout(){
   if(actionBusy||photoMutationBusy)return;
   const uncertain=!!pending;
   if(uncertain&&!confirm('Há uma operação sem confirmação. Se sair, confira os pedidos, produtos e estoque antes de repetir. Deseja sair?'))return;
-  const token=sessionToken;clearSession();
+  const token=sessionToken;clearSession();deviceKey=null;
   showEntry(uncertain?'Você saiu. Confira os pedidos, produtos e estoque antes de repetir a operação.':'Você saiu da lojinha.');
   if(token){try{await rpc('logout_child_session',{p_session_token:token});}catch{}}
 }
 el('logout').addEventListener('click',logout);
 el('cancel-check').addEventListener('click',logout);
 el('retry').addEventListener('click',refreshContext);
+el('entry-profile-select').addEventListener('change',()=>{
+  if(busy||sessionToken||checking||actionBusy||photoMutationBusy||pending||el('entry').hidden)return;
+  const value=el('entry-profile-select').value;
+  const ix=value===''?-1:Number(value);
+  deviceKey=Number.isInteger(ix)&&ix>=0&&ix<deviceChoices.length?deviceChoices[ix].key:null;
+  el('pin').value='';notice('');renderDevicePicker();
+});
 el('entry-home').addEventListener('click',()=>{
-  if(deviceKey||sessionToken||busy||checking||actionBusy||photoMutationBusy||pending)return;
+  if(listDeviceChoices().length||sessionToken||busy||checking||actionBusy||photoMutationBusy||pending)return;
   window.location.assign('./');
 });
 el('forget').addEventListener('click',()=>{
-  if(busy||sessionToken)return;
-  if(!confirm('Remover a autorização deste aparelho? Você precisará de um novo link do responsável.'))return;
-  try{localStorage.removeItem(DEVICE_STORAGE);}catch{}
-  deviceKey=null;showEntry('Autorização removida deste aparelho.');
+  if(busy||sessionToken||checking||!deviceKey||el('entry').hidden)return;
+  const choice=deviceChoices.find(c=>c.key===deviceKey);
+  if(!choice)return;
+  if(!confirm('Remover somente "'+choice.label+'" deste navegador? As outras autorizações serão mantidas. Para usar este acesso novamente, peça o link ao responsável. Esta remoção local não libera uma vaga no servidor.'))return;
+  if(!removeLocalDevice(deviceKey)){notice('Não foi possível remover a autorização deste navegador. Confira as permissões de armazenamento.',true);return;}
+  deviceKey=null;showEntry('Autorização removida deste navegador. As outras foram mantidas.');
+});
+window.addEventListener('storage',event=>{
+  if(event.key!==null&&event.key!==DEVICE_STORAGE&&!(typeof event.key==='string'&&event.key.startsWith(DEVICE_PROFILE_PREFIX)))return;
+  if(!busy&&!sessionToken&&!checking&&!el('entry').hidden)renderDevicePicker();
 });
 window.addEventListener('focus',refreshContext);
 window.addEventListener('online',refreshContext);
